@@ -178,6 +178,8 @@ struct State {
     repeat: u8,               // 0 нет, 1 очередь, 2 трек
     next: Option<(usize, Duration)>, // уже добавлен в плеер для gapless
     query: String,
+    offset: Duration,     // с какого места запущен текущий трек
+    watch: (Duration, u8), // контроль: идёт ли позиция
     window: Option<Main>, // None, пока приложение живёт в трее
 }
 
@@ -222,24 +224,30 @@ fn load(s: &mut State) -> Result<(), String> {
     if s.audio.is_none() {
         let sink = DeviceSinkBuilder::from_default_device()
             .and_then(|b| b.with_error_callback(|e: cpal::Error| {
+                log(&format!("вывод: {:?} {e}", e.kind()));
                 if matches!(e.kind(), cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable) {
                     DEVICE_LOST.store(true, Ordering::Relaxed);
                 }
             }).open_stream())
             .map_err(|e| format!("Нет устройства вывода: {e}"))?;
         let player = Player::connect_new(sink.mixer());
-        player.set_volume(gain(s.volume));
         s.audio = Some((sink, player));
     }
-    let player = &s.audio.as_ref().unwrap().1;
-    player.clear();
+    let audio = s.audio.as_mut().unwrap();
+    audio.1 = Player::connect_new(audio.0.mixer());
+    let player = &audio.1;
+    player.set_volume(gain(s.volume));
     s.next = None;
+    s.offset = Duration::ZERO;
+    s.watch = Default::default();
     let file = File::open(path).map_err(|e| format!("Не открывается файл: {e}"))?;
-    let source = Decoder::try_from(file).map_err(|e| format!("Не декодируется: {e}"))?;
+    let mut source = Decoder::try_from(file).map_err(|e| format!("Не декодируется: {e}"))?;
     s.total = source.total_duration().unwrap_or_default();
+    if let Some(at) = s.resume.take() {
+        if source.try_seek(at).is_ok() { s.offset = at; }
+    }
     player.append(source);
     player.play();
-    if let Some(at) = s.resume.take() { let _ = player.try_seek(at); }
     s.info = tags::read(path);
     if let Some(w) = &s.window { w.set_cover(tags::cover(path)); }
     Ok(())
@@ -300,11 +308,12 @@ fn gapless(s: &mut State) {
             s.next = None;
             s.index = i;
             s.total = total;
+            s.offset = Duration::ZERO;
             s.info = tags::read(&s.files[i]);
             if let Some(w) = &s.window { w.set_cover(tags::cover(&s.files[i])); }
             save_session(s);
         }
-    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(player.get_pos()) < Duration::from_secs(5) {
+    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(s.offset + player.get_pos()) < Duration::from_secs(5) {
         let Some(i) = auto_next(s) else { return };
         let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
         s.next = Some((i, source.total_duration().unwrap_or_default()));
@@ -312,13 +321,27 @@ fn gapless(s: &mut State) {
     }
 }
 
-/// Устройство пропало: открываем вывод заново с той же позиции.
+/// Устройство пропало: бросаем старый вывод и через секунду открываем новый.
 fn reopen() {
     with(|s| {
         s.resume = Some(position(s));
-        s.audio = None;
+        s.next = None;
+        if let Some((sink, player)) = s.audio.take() {
+            drop(player);
+            // закрытие мёртвого потока может зависнуть, поэтому не в потоке интерфейса
+            std::thread::spawn(move || drop(sink));
+        }
     });
-    start();
+    update();
+    Timer::single_shot(Duration::from_secs(1), start);
+}
+
+/// Позиция стоит 2 секунды при воспроизведении: поток мёртв, даже если ошибки не было.
+fn stalled(s: &mut State) -> bool {
+    if !is_playing(s) { return false; }
+    let pos = position(s);
+    s.watch = if pos == s.watch.0 { (pos, s.watch.1.saturating_add(1)) } else { (pos, 0) };
+    s.watch.1 >= 4
 }
 
 fn toggle_shuffle() {
@@ -404,16 +427,19 @@ fn set_volume(v: f32) {
 
 fn seek(x: f32) {
     with(|s| {
-        if let Some((_, p)) = &s.audio {
-            let to = s.total.mul_f32(x.clamp(0.0, 0.99));
-            if let Err(e) = p.try_seek(to) { s.error = Some(format!("Перемотка не удалась: {e}")); }
-        }
+        if s.total.is_zero() { return; }
+        let paused = s.audio.as_ref().map(|(_, p)| p.is_paused() || p.empty());
+        s.resume = Some(s.total.mul_f32(x.clamp(0.0, 0.99)));
+        // не загружен (после перезапуска): только запоминаем позицию
+        let Some(paused) = paused else { return };
+        s.error = load(s).err();
+        if let (true, Some((_, p))) = (paused, &s.audio) { p.pause(); }
     });
     update();
 }
 
 fn position(s: &State) -> Duration {
-    s.resume.unwrap_or_else(|| s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| p.get_pos()))
+    s.resume.unwrap_or_else(|| s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| s.offset + p.get_pos()))
 }
 
 fn fill_queue(s: &State, w: &Main) {
@@ -468,7 +494,7 @@ fn restore() {
 
 fn tick() {
     with(|s| if position(s).as_secs() % 10 == 0 { save_session(s) });
-    if DEVICE_LOST.swap(false, Ordering::Relaxed) { return reopen(); }
+    if DEVICE_LOST.swap(false, Ordering::Relaxed) | with(stalled) { return reopen(); }
     with(gapless);
     // пустой плеер: переход не был подготовлен или очередь кончилась
     let next = with(|s| s.audio.as_ref().filter(|(_, p)| p.empty()).and_then(|_| auto_next(s)));
@@ -522,6 +548,31 @@ fn show() {
     update();
 }
 
+/// Ошибки звука: %TEMP%\nocturne-pc.log
+fn log(line: &str) {
+    if let Ok(mut f) = File::options().create(true).append(true).open(std::env::temp_dir().join("nocturne-pc.log")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Порядок важен: окно закрываем сами, а звук и SMTC не разрушаем вовсе.
+/// Их освобождение в деструкторах при выходе из процесса может зависнуть;
+/// Windows заберёт эти ресурсы вместе с процессом.
+fn shutdown() -> ! {
+    TICK.with(|t| t.stop());
+    let (window, audio) = with(|s| (s.window.take(), s.audio.take()));
+    if let Some((sink, player)) = audio {
+        player.pause();
+        std::mem::forget((sink, player));
+    }
+    if let Some(w) = window {
+        let _ = w.hide();
+        drop(w);
+    }
+    media::shutdown();
+    std::process::exit(0)
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let arg = std::env::args_os().nth(1).map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()));
     let listener = TcpListener::bind(("127.0.0.1", PORT));
@@ -572,5 +623,7 @@ fn main() -> Result<(), slint::PlatformError> {
         Some(path) => open(path),
         None => restore(),
     }
-    slint::run_event_loop_until_quit()
+    slint::run_event_loop_until_quit()?;
+    drop(tray);
+    shutdown()
 }

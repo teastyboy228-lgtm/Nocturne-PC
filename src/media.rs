@@ -43,6 +43,10 @@ mod imp {
         }
     }
 
+    pub fn shutdown() {
+        std::mem::forget(SMTC.take());
+    }
+
     pub fn publish(title: Option<&str>, playing: bool) {
         SMTC.with_borrow_mut(|s| {
             let (Some((_, c, last, was)), Some(title)) = (s.as_mut(), title) else { return };
@@ -61,9 +65,11 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{init, publish};
+pub use imp::{init, publish, shutdown};
 
 #[cfg(not(windows))]
 pub fn init(_: fn(Key)) {}
 #[cfg(not(windows))]
 pub fn publish(_: Option<&str>, _: bool) {}
+#[cfg(not(windows))]
+pub fn shutdown() {}
