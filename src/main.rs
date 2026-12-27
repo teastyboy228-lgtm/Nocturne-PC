@@ -48,7 +48,7 @@ slint::slint! {
         icon: @image-url("icon.png");
         preferred-width: 480px;
         preferred-height: 560px;
-        min-height: compact ? 290px : 360px;
+        min-height: compact ? (look-open ? 400px : 310px) : (look-open ? 450px : 360px);
         forward-focus: keys;
         in property <[Row]> queue;
         in property <int> current-row;
@@ -56,16 +56,18 @@ slint::slint! {
         in property <int> repeat;
         callback search(string); callback toggle-shuffle(); callback cycle-repeat();
         in property <bool> compact;
-        property <bool> look-open;
+        in-out property <bool> look-open;
+        callback look-toggled();
+        public function scroll-current() {
+            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - current-row * 30px));
+        }
         property <bool> light: Th.light;
         callback look-changed(); callback toggle-compact();
         init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
         changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
         in property <int> current;
         callback pick(int); callback nudge(int);
-        changed current-row => {
-            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - current-row * 30px));
-        }
+        changed current-row => { root.scroll-current(); }
         keys := FocusScope {
             width: 0;
             key-pressed(e) => {
@@ -107,7 +109,7 @@ slint::slint! {
                     Text { text: artist; color: Th.dim; overflow: elide; }
                 }
             }
-            LineEdit { visible: !compact; max-height: compact ? 0px : 40px; min-height: 0px; placeholder-text: "Поиск в очереди"; edited(text) => { search(text); } }
+            LineEdit { visible: !compact; height: compact ? 0px : 34px; placeholder-text: "Поиск в очереди"; edited(text) => { search(text); } }
             list := ListView {
                 vertical-stretch: 1;
                 visible: !compact;
@@ -161,7 +163,7 @@ slint::slint! {
                 Btn { text: "Перемешать"; main: shuffle; clicked => { toggle-shuffle(); } }
                 Btn { text: repeat == 0 ? "Повтор: нет" : repeat == 1 ? "Повтор: очередь" : "Повтор: трек"; main: repeat != 0; clicked => { cycle-repeat(); } }
                 Btn { text: "Компактно"; main: compact; clicked => { toggle-compact(); } }
-                Btn { text: "Вид"; main: look-open; clicked => { look-open = !look-open; } }
+                Btn { text: "Вид"; main: look-open; clicked => { look-open = !look-open; look-toggled(); } }
             }
             if look-open: HorizontalLayout {
                 spacing: 8px;
@@ -396,16 +398,28 @@ fn save_look() {
     });
 }
 
+fn compact_height(w: &Main) -> f32 {
+    if w.get_look_open() { 400.0 } else { 310.0 }
+}
+
+fn set_height(w: &Main, height: f32) {
+    let win = w.window();
+    let width = win.size().to_logical(win.scale_factor()).width;
+    win.set_maximized(false);
+    win.set_size(slint::LogicalSize::new(width, height));
+}
+
 fn toggle_compact() {
     with(|s| {
         s.compact = !s.compact;
         let Some(w) = &s.window else { return };
         w.set_compact(s.compact);
-        let win = w.window();
-        let width = win.size().to_logical(win.scale_factor()).width;
-        win.set_maximized(false);
-        win.set_size(slint::LogicalSize::new(width, if s.compact { 300.0 } else { 560.0 }));
+        set_height(w, if s.compact { compact_height(w) } else { 560.0 });
     });
+    // прокрутка после того, как очередь получит новую высоту
+    Timer::single_shot(Duration::from_millis(100), || with(|s| {
+        if let Some(w) = &s.window { w.invoke_scroll_current(); }
+    }));
     save_look();
 }
 
@@ -586,6 +600,7 @@ fn show() {
         with(|s| s.compact = compact);
         w.on_look_changed(save_look);
         w.on_toggle_compact(toggle_compact);
+        w.on_look_toggled(|| with(|s| if s.compact { if let Some(w) = &s.window { set_height(w, compact_height(w)); } }));
         w.on_toggle_shuffle(toggle_shuffle);
         w.on_cycle_repeat(cycle_repeat);
         with(|s| s.query.clear());
