@@ -15,6 +15,21 @@ slint::slint! {
     #[edition = "1.19"]
     import { VerticalBox, ListView, LineEdit, Palette } from "std-widgets.slint";
 
+    export global Th {
+        in-out property <int> mode; // 0 Nocturne, 1 чёрная, 2 светлая
+        in-out property <int> pick;
+        // палитра акцентов Android-версии, первым идёт исходный цвет
+        out property <[color]> colors: [#8f70ff, #b69aff, #6fb6ff, #4fe3b0, #b6f05a, #ffd27a, #ff7a6b, #ff6fae, #ffffff, #2dd4bf, #4f8cff, #7c83ff, #ff9f43, #ff5c5c, #e04fd6, #ffb199, #8fa3b8];
+        out property <bool> light: mode == 2;
+        out property <color> accent: light ? colors[pick].darker(0.5) : colors[pick];
+        out property <color> on-accent: light ? #ffffff : #14111f;
+        out property <color> bg: mode == 0 ? #14111f : mode == 1 ? #000000 : #f5f3fb;
+        out property <color> surface: mode == 0 ? #241f37 : mode == 1 ? #16141a : #e6e2f2;
+        out property <color> selected: mode == 0 ? #393157 : mode == 1 ? #2b2733 : #d3cbef;
+        out property <color> text: light ? #1c1830 : #f1eefc;
+        out property <color> dim: light ? #5d5678 : #a9a2c4;
+    }
+
     struct Row { name: string, id: int }
 
     component Btn inherits Rectangle {
@@ -23,8 +38,8 @@ slint::slint! {
         callback clicked();
         height: 36px;
         border-radius: 8px;
-        background: main ? (area.has-hover ? #a48bff : #8f70ff) : (area.has-hover ? #393157 : #241f37);
-        Text { text: root.text; color: main ? #14111f : #f1eefc; }
+        background: main ? (area.has-hover ? Th.accent.brighter(0.15) : Th.accent) : (area.has-hover ? Th.selected : Th.surface);
+        Text { text: root.text; color: main ? Th.on-accent : Th.text; }
         area := TouchArea { clicked => { root.clicked(); } }
     }
 
@@ -33,14 +48,19 @@ slint::slint! {
         icon: @image-url("icon.png");
         preferred-width: 480px;
         preferred-height: 560px;
-        min-height: 360px;
+        min-height: compact ? 290px : 360px;
         forward-focus: keys;
         in property <[Row]> queue;
         in property <int> current-row;
         in property <bool> shuffle;
         in property <int> repeat;
         callback search(string); callback toggle-shuffle(); callback cycle-repeat();
-        init => { Palette.color-scheme = ColorScheme.dark; }
+        in property <bool> compact;
+        property <bool> look-open;
+        property <bool> light: Th.light;
+        callback look-changed(); callback toggle-compact();
+        init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
+        changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
         in property <int> current;
         callback pick(int); callback nudge(int);
         changed current-row => {
@@ -58,7 +78,7 @@ slint::slint! {
             }
         }
         min-width: 360px;
-        background: #14111f;
+        background: Th.bg;
         in property <string> track: "Файл не выбран";
         in property <string> artist;
         in property <image> cover;
@@ -76,29 +96,32 @@ slint::slint! {
                 Rectangle {
                     width: 96px; height: 96px;
                     border-radius: 8px;
-                    background: #241f37;
+                    background: Th.surface;
                     clip: true;
                     Image { width: 100%; height: 100%; source: cover; image-fit: ImageFit.cover; }
                 }
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
-                    Text { text: track; color: #f1eefc; font-size: 18px; overflow: elide; }
-                    Text { text: artist; color: #a9a2c4; overflow: elide; }
+                    Text { text: track; color: Th.text; font-size: 18px; overflow: elide; }
+                    Text { text: artist; color: Th.dim; overflow: elide; }
                 }
             }
-            LineEdit { placeholder-text: "Поиск в очереди"; edited(text) => { search(text); } }
+            LineEdit { visible: !compact; max-height: compact ? 0px : 40px; min-height: 0px; placeholder-text: "Поиск в очереди"; edited(text) => { search(text); } }
             list := ListView {
                 vertical-stretch: 1;
+                visible: !compact;
+                min-height: 0px;
+                max-height: compact ? 0px : 100000px;
                 for item in queue: Rectangle {
                     height: 30px;
                     border-radius: 6px;
-                    background: item.id == current ? #393157 : row.has-hover ? #241f37 : transparent;
+                    background: item.id == current ? Th.selected : row.has-hover ? Th.surface : transparent;
                     Text {
                         x: 8px; width: parent.width - 16px; height: 100%;
                         vertical-alignment: center; overflow: elide;
                         text: item.name;
-                        color: item.id == current ? #f1eefc : #a9a2c4;
+                        color: item.id == current ? Th.text : Th.dim;
                     }
                     row := TouchArea { clicked => { keys.focus(); pick(item.id); } }
                 }
@@ -107,8 +130,8 @@ slint::slint! {
                 height: 18px;
                 Rectangle {
                     height: 4px;
-                    background: #2c2642;
-                    Rectangle { x: 0; width: parent.width * progress; background: #8f70ff; }
+                    background: Th.selected;
+                    Rectangle { x: 0; width: parent.width * progress; background: Th.accent; }
                 }
                 TouchArea {
                     mouse-cursor: pointer;
@@ -117,14 +140,14 @@ slint::slint! {
             }
             HorizontalLayout {
                 spacing: 10px;
-                Text { text: time; color: #a9a2c4; horizontal-stretch: 1; }
-                Text { text: "Громкость " + round(volume * 100) + "%"; color: #a9a2c4; }
+                Text { text: time; color: Th.dim; horizontal-stretch: 1; }
+                Text { text: "Громкость " + round(volume * 100) + "%"; color: Th.dim; }
                 Rectangle {
                     width: 120px; height: 18px;
                     Rectangle {
                         height: 4px;
-                        background: #2c2642;
-                        Rectangle { x: 0; width: parent.width * volume; background: #8f70ff; }
+                        background: Th.selected;
+                        Rectangle { x: 0; width: parent.width * volume; background: Th.accent; }
                     }
                     vol := TouchArea {
                         mouse-cursor: pointer;
@@ -137,6 +160,23 @@ slint::slint! {
                 spacing: 8px;
                 Btn { text: "Перемешать"; main: shuffle; clicked => { toggle-shuffle(); } }
                 Btn { text: repeat == 0 ? "Повтор: нет" : repeat == 1 ? "Повтор: очередь" : "Повтор: трек"; main: repeat != 0; clicked => { cycle-repeat(); } }
+                Btn { text: "Компактно"; main: compact; clicked => { toggle-compact(); } }
+                Btn { text: "Вид"; main: look-open; clicked => { look-open = !look-open; } }
+            }
+            if look-open: HorizontalLayout {
+                spacing: 8px;
+                for name[i] in ["Nocturne", "Чёрная", "Светлая"]: Btn { text: name; main: Th.mode == i; clicked => { Th.mode = i; look-changed(); } }
+            }
+            if look-open: HorizontalLayout {
+                spacing: 4px;
+                alignment: center;
+                for c[i] in Th.colors: Rectangle {
+                    width: 22px; height: 22px; border-radius: 11px;
+                    background: c;
+                    border-width: Th.pick == i ? 3px : 1px;
+                    border-color: Th.text;
+                    TouchArea { clicked => { Th.pick = i; look-changed(); } }
+                }
             }
             HorizontalLayout {
                 spacing: 8px;
@@ -152,12 +192,15 @@ slint::slint! {
         icon: @image-url("icon.png");
         tooltip: "Nocturne";
         callback show(); callback toggle(); callback next(); callback register(); callback quit();
+        in property <bool> autostart;
+        callback toggle-autostart();
         clicked => { show(); }
         Menu {
             MenuItem { title: "Открыть окно"; activated => { show(); } }
             MenuItem { title: "Играть / пауза"; activated => { toggle(); } }
             MenuItem { title: "Следующий трек"; activated => { next(); } }
             MenuItem { title: "Сделать плеером по умолчанию"; activated => { register(); } }
+            MenuItem { title: "Запускать вместе с Windows"; checkable: true; checked: autostart; activated => { toggle-autostart(); } }
             MenuItem { title: "Выход"; activated => { quit(); } }
         }
     }
@@ -180,6 +223,7 @@ struct State {
     query: String,
     offset: Duration,     // с какого места запущен текущий трек
     watch: (Duration, u8), // контроль: идёт ли позиция
+    compact: bool,
     window: Option<Main>, // None, пока приложение живёт в трее
 }
 
@@ -342,6 +386,27 @@ fn stalled(s: &mut State) -> bool {
     let pos = position(s);
     s.watch = if pos == s.watch.0 { (pos, s.watch.1.saturating_add(1)) } else { (pos, 0) };
     s.watch.1 >= 4
+}
+
+fn save_look() {
+    with(|s| {
+        let Some(w) = &s.window else { return };
+        let th = w.global::<Th>();
+        system::save_look(th.get_mode(), th.get_pick(), s.compact);
+    });
+}
+
+fn toggle_compact() {
+    with(|s| {
+        s.compact = !s.compact;
+        let Some(w) = &s.window else { return };
+        w.set_compact(s.compact);
+        let win = w.window();
+        let width = win.size().to_logical(win.scale_factor()).width;
+        win.set_maximized(false);
+        win.set_size(slint::LogicalSize::new(width, if s.compact { 300.0 } else { 560.0 }));
+    });
+    save_look();
 }
 
 fn toggle_shuffle() {
@@ -514,6 +579,13 @@ fn show() {
         w.on_seek(seek);
         w.on_pick(play);
         w.on_search(search);
+        let (mode, pick, compact) = system::load_look();
+        w.global::<Th>().set_mode(mode);
+        w.global::<Th>().set_pick(pick);
+        w.set_compact(compact);
+        with(|s| s.compact = compact);
+        w.on_look_changed(save_look);
+        w.on_toggle_compact(toggle_compact);
         w.on_toggle_shuffle(toggle_shuffle);
         w.on_cycle_repeat(cycle_repeat);
         with(|s| s.query.clear());
@@ -574,10 +646,11 @@ fn shutdown() -> ! {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let arg = std::env::args_os().nth(1).map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()));
+    let arg = std::env::args_os().skip(1).find(|a| a != "--tray").map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()));
     let listener = TcpListener::bind(("127.0.0.1", PORT));
     if listener.is_err() {
         // уже запущено: передаём файл той копии и выходим
+        if std::env::args_os().any(|a| a == "--tray") { return Ok(()); }
         if let Ok(mut c) = TcpStream::connect(("127.0.0.1", PORT)) {
             let text = arg.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             system::allow_foreground();
@@ -590,7 +663,9 @@ fn main() -> Result<(), slint::PlatformError> {
         s.volume = system::load_volume();
         (s.shuffle, s.repeat) = system::load_mode();
     });
-    show();
+    // автозапуск: только значок в трее, окно не создаётся
+    let hidden = std::env::args_os().any(|a| a == "--tray");
+    if !hidden { show(); }
     if let Ok(listener) = listener {
         std::thread::spawn(move || {
             for mut c in listener.incoming().flatten() {
@@ -616,6 +691,12 @@ fn main() -> Result<(), slint::PlatformError> {
     tray.on_toggle(toggle);
     tray.on_next(|| step(1));
     tray.on_register(system::register);
+    tray.set_autostart(system::autostart());
+    let weak = tray.as_weak();
+    tray.on_toggle_autostart(move || {
+        system::set_autostart(!system::autostart());
+        if let Some(t) = weak.upgrade() { t.set_autostart(system::autostart()); }
+    });
     tray.on_quit(|| {
         with(|s| { save_size(s); save_session(s); }); let _ = slint::quit_event_loop(); });
     tray.show()?;

@@ -84,3 +84,40 @@ pub fn register() {
         }
     }
 }
+
+#[cfg(windows)]
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+pub fn autostart() -> bool {
+    #[cfg(windows)]
+    return windows_registry::CURRENT_USER.open(RUN).and_then(|k| k.get_string("Nocturne")).is_ok();
+    #[cfg(not(windows))]
+    false
+}
+
+pub fn set_autostart(on: bool) {
+    #[cfg(windows)]
+    {
+        let (Ok(key), Ok(exe)) = (windows_registry::CURRENT_USER.create(RUN), std::env::current_exe()) else { return };
+        let _ = if on {
+            key.set_string("Nocturne", &format!("\"{}\" --tray", exe.display()))
+        } else {
+            key.remove_value("Nocturne")
+        };
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// Тема, акцент и компактный режим.
+pub fn load_look() -> (i32, i32, bool) {
+    let t = read("look.txt").unwrap_or_default();
+    let mut v = t.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
+    let mode = v.next().unwrap_or(0).clamp(0, 2);
+    let pick = v.next().unwrap_or(0).clamp(0, 16);
+    (mode, pick, v.next() == Some(1))
+}
+
+pub fn save_look(mode: i32, pick: i32, compact: bool) {
+    write("look.txt", format!("{mode} {pick} {}", compact as i32));
+}
