@@ -5,15 +5,17 @@ mod system;
 mod tags;
 
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
-use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, fs::File, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, rc::Rc, time::Duration};
+use rodio::{cpal, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode, Model, VecModel};
+use std::{cell::RefCell, fs::File, io::{Read, Write}, net::{TcpListener, TcpStream}, path::{Path, PathBuf}, rc::Rc, sync::atomic::{AtomicBool, Ordering}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 const PORT: u16 = 47653; // только 127.0.0.1: связь между копиями приложения
 
 slint::slint! {
     #[edition = "1.19"]
-    import { VerticalBox, ListView } from "std-widgets.slint";
+    import { VerticalBox, ListView, LineEdit, Palette } from "std-widgets.slint";
+
+    struct Row { name: string, id: int }
 
     component Btn inherits Rectangle {
         in property <string> text;
@@ -33,11 +35,16 @@ slint::slint! {
         preferred-height: 560px;
         min-height: 360px;
         forward-focus: keys;
-        in property <[string]> queue;
+        in property <[Row]> queue;
+        in property <int> current-row;
+        in property <bool> shuffle;
+        in property <int> repeat;
+        callback search(string); callback toggle-shuffle(); callback cycle-repeat();
+        init => { Palette.color-scheme = ColorScheme.dark; }
         in property <int> current;
         callback pick(int); callback nudge(int);
-        changed current => {
-            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - current * 30px));
+        changed current-row => {
+            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - current-row * 30px));
         }
         keys := FocusScope {
             width: 0;
@@ -80,19 +87,20 @@ slint::slint! {
                     Text { text: artist; color: #a9a2c4; overflow: elide; }
                 }
             }
+            LineEdit { placeholder-text: "Поиск в очереди"; edited(text) => { search(text); } }
             list := ListView {
                 vertical-stretch: 1;
-                for name[i] in queue: Rectangle {
+                for item in queue: Rectangle {
                     height: 30px;
                     border-radius: 6px;
-                    background: i == current ? #393157 : row.has-hover ? #241f37 : transparent;
+                    background: item.id == current ? #393157 : row.has-hover ? #241f37 : transparent;
                     Text {
                         x: 8px; width: parent.width - 16px; height: 100%;
                         vertical-alignment: center; overflow: elide;
-                        text: name;
-                        color: i == current ? #f1eefc : #a9a2c4;
+                        text: item.name;
+                        color: item.id == current ? #f1eefc : #a9a2c4;
                     }
-                    row := TouchArea { clicked => { pick(i); } }
+                    row := TouchArea { clicked => { keys.focus(); pick(item.id); } }
                 }
             }
             Rectangle {
@@ -127,6 +135,11 @@ slint::slint! {
             }
             HorizontalLayout {
                 spacing: 8px;
+                Btn { text: "Перемешать"; main: shuffle; clicked => { toggle-shuffle(); } }
+                Btn { text: repeat == 0 ? "Повтор: нет" : repeat == 1 ? "Повтор: очередь" : "Повтор: трек"; main: repeat != 0; clicked => { cycle-repeat(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
                 Btn { text: "Открыть"; clicked => { open(); } }
                 Btn { text: "Назад"; clicked => { prev(); } }
                 Btn { text: playing ? "Пауза" : "Играть"; main: true; clicked => { toggle(); } }
@@ -144,7 +157,7 @@ slint::slint! {
             MenuItem { title: "Открыть окно"; activated => { show(); } }
             MenuItem { title: "Играть / пауза"; activated => { toggle(); } }
             MenuItem { title: "Следующий трек"; activated => { next(); } }
-            MenuItem { title: "Сделать плеером для mp3"; activated => { register(); } }
+            MenuItem { title: "Сделать плеером по умолчанию"; activated => { register(); } }
             MenuItem { title: "Выход"; activated => { quit(); } }
         }
     }
@@ -160,6 +173,11 @@ struct State {
     info: tags::Info,
     volume: f32,
     resume: Option<Duration>, // позиция из прошлого запуска
+    order: Vec<usize>,        // порядок проигрывания
+    shuffle: bool,
+    repeat: u8,               // 0 нет, 1 очередь, 2 трек
+    next: Option<(usize, Duration)>, // уже добавлен в плеер для gapless
+    query: String,
     window: Option<Main>, // None, пока приложение живёт в трее
 }
 
@@ -186,7 +204,7 @@ fn open_queue(path: PathBuf) {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp3")))
+        .filter(|p| is_audio(p))
         .collect();
     files.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     let index = files.iter().position(|p| p.file_name() == path.file_name());
@@ -194,6 +212,7 @@ fn open_queue(path: PathBuf) {
         s.index = index.unwrap_or(0);
         s.files = if index.is_some() { files } else { vec![path] };
         s.resume = None;
+        reorder(s);
         if let Some(w) = &s.window { fill_queue(s, w); }
     });
 }
@@ -201,13 +220,20 @@ fn open_queue(path: PathBuf) {
 fn load(s: &mut State) -> Result<(), String> {
     let Some(path) = s.files.get(s.index) else { return Ok(()) };
     if s.audio.is_none() {
-        let sink = DeviceSinkBuilder::open_default_sink().map_err(|e| format!("Нет устройства вывода: {e}"))?;
+        let sink = DeviceSinkBuilder::from_default_device()
+            .and_then(|b| b.with_error_callback(|e: cpal::Error| {
+                if matches!(e.kind(), cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable) {
+                    DEVICE_LOST.store(true, Ordering::Relaxed);
+                }
+            }).open_stream())
+            .map_err(|e| format!("Нет устройства вывода: {e}"))?;
         let player = Player::connect_new(sink.mixer());
         player.set_volume(gain(s.volume));
         s.audio = Some((sink, player));
     }
     let player = &s.audio.as_ref().unwrap().1;
     player.clear();
+    s.next = None;
     let file = File::open(path).map_err(|e| format!("Не открывается файл: {e}"))?;
     let source = Decoder::try_from(file).map_err(|e| format!("Не декодируется: {e}"))?;
     s.total = source.total_duration().unwrap_or_default();
@@ -227,13 +253,90 @@ fn start() {
     update();
 }
 
+const EXT: [&str; 5] = ["mp3", "flac", "m4a", "ogg", "wav"];
+static DEVICE_LOST: AtomicBool = AtomicBool::new(false);
+
+fn is_audio(p: &Path) -> bool {
+    p.extension().is_some_and(|x| EXT.iter().any(|e| x.eq_ignore_ascii_case(e)))
+}
+
+/// Порядок проигрывания; при перемешивании текущий трек встаёт первым.
+fn reorder(s: &mut State) {
+    s.order = (0..s.files.len()).collect();
+    if !s.shuffle || s.order.len() < 2 { return; }
+    let mut r = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
+    for i in (1..s.order.len()).rev() {
+        r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+        s.order.swap(i, (r % (i as u64 + 1)) as usize);
+    }
+    if let Some(at) = s.order.iter().position(|&i| i == s.index) { s.order.swap(0, at); }
+}
+
+fn neighbor(s: &State, delta: isize) -> Option<usize> {
+    let at = s.order.iter().position(|&i| i == s.index)? as isize + delta;
+    let len = s.order.len() as isize;
+    if s.repeat == 1 { return s.order.get(at.rem_euclid(len) as usize).copied(); }
+    s.order.get(usize::try_from(at).ok()?).copied()
+}
+
+fn auto_next(s: &State) -> Option<usize> {
+    if s.repeat == 2 { Some(s.index) } else { neighbor(s, 1) }
+}
+
 fn step(delta: isize) {
     let moved = with(|s| {
-        let i = s.index.checked_add_signed(delta).filter(|&i| i < s.files.len());
+        let i = neighbor(s, delta);
         if let Some(i) = i { s.index = i; s.resume = None; }
         i.is_some()
     });
     if moved { start(); }
+}
+
+/// За 5 секунд до конца ставит следующий трек в плеер, затем отмечает переход.
+fn gapless(s: &mut State) {
+    let Some((_, player)) = &s.audio else { return };
+    if let Some((i, total)) = s.next {
+        if player.len() < 2 {
+            s.next = None;
+            s.index = i;
+            s.total = total;
+            s.info = tags::read(&s.files[i]);
+            if let Some(w) = &s.window { w.set_cover(tags::cover(&s.files[i])); }
+            save_session(s);
+        }
+    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(player.get_pos()) < Duration::from_secs(5) {
+        let Some(i) = auto_next(s) else { return };
+        let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
+        s.next = Some((i, source.total_duration().unwrap_or_default()));
+        player.append(source);
+    }
+}
+
+/// Устройство пропало: открываем вывод заново с той же позиции.
+fn reopen() {
+    with(|s| {
+        s.resume = Some(position(s));
+        s.audio = None;
+    });
+    start();
+}
+
+fn toggle_shuffle() {
+    with(|s| { s.shuffle = !s.shuffle; reorder(s); system::save_mode(s.shuffle, s.repeat); });
+    update();
+}
+
+fn cycle_repeat() {
+    with(|s| { s.repeat = (s.repeat + 1) % 3; system::save_mode(s.shuffle, s.repeat); });
+    update();
+}
+
+fn search(query: slint::SharedString) {
+    with(|s| {
+        s.query = query.to_lowercase();
+        if let Some(w) = &s.window { fill_queue(s, w); }
+    });
+    update();
 }
 
 fn toggle() {
@@ -277,6 +380,9 @@ fn w_refresh(s: &State, name: Option<String>, playing: bool) {
         w.set_volume(s.volume);
         let pos = position(s);
         w.set_current(s.index as i32);
+        w.set_current_row(w.get_queue().iter().position(|r| r.id == s.index as i32).map_or(0, |i| i as i32));
+        w.set_shuffle(s.shuffle);
+        w.set_repeat(s.repeat as i32);
         let mmss = |d: Duration| format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60);
         w.set_track(s.error.clone().or(name).unwrap_or_else(|| "Файл не выбран".into()).into());
         w.set_time(format!("{} / {}", mmss(pos), mmss(s.total)).into());
@@ -311,10 +417,13 @@ fn position(s: &State) -> Duration {
 }
 
 fn fill_queue(s: &State, w: &Main) {
-    let names: Vec<slint::SharedString> = s.files.iter()
-        .map(|p| p.file_stem().unwrap_or_default().to_string_lossy().as_ref().into())
+    let rows: Vec<Row> = s.files.iter().enumerate()
+        .filter_map(|(id, p)| {
+            let name = p.file_stem().unwrap_or_default().to_string_lossy();
+            name.to_lowercase().contains(&s.query).then(|| Row { name: name.as_ref().into(), id: id as i32 })
+        })
         .collect();
-    w.set_queue(Rc::new(VecModel::from(names)).into());
+    w.set_queue(Rc::new(VecModel::from(rows)).into());
 }
 
 fn save_session(s: &State) {
@@ -359,8 +468,11 @@ fn restore() {
 
 fn tick() {
     with(|s| if position(s).as_secs() % 10 == 0 { save_session(s) });
-    let ended = with(|s| s.audio.as_ref().is_some_and(|(_, p)| p.empty()));
-    if ended { step(1); }
+    if DEVICE_LOST.swap(false, Ordering::Relaxed) { return reopen(); }
+    with(gapless);
+    // пустой плеер: переход не был подготовлен или очередь кончилась
+    let next = with(|s| s.audio.as_ref().filter(|(_, p)| p.empty()).and_then(|_| auto_next(s)));
+    if let Some(i) = next { play(i as i32); }
     update();
 }
 
@@ -368,13 +480,17 @@ fn show() {
     if with(|s| s.window.is_none()) {
         let Ok(w) = Main::new() else { return };
         w.on_open(|| {
-            if let Some(p) = rfd::FileDialog::new().add_filter("MP3", &["mp3"]).pick_file() { open(p); }
+            if let Some(p) = rfd::FileDialog::new().add_filter("Музыка", &EXT).pick_file() { open(p); }
         });
         w.on_prev(|| step(-1));
         w.on_next(|| step(1));
         w.on_toggle(toggle);
         w.on_seek(seek);
         w.on_pick(play);
+        w.on_search(search);
+        w.on_toggle_shuffle(toggle_shuffle);
+        w.on_cycle_repeat(cycle_repeat);
+        with(|s| s.query.clear());
         w.on_nudge(nudge);
         if let Some((width, height)) = system::load_size() {
             w.window().set_size(slint::LogicalSize::new(width, height));
@@ -384,7 +500,7 @@ fn show() {
         with(|s| if let Some(path) = s.files.get(s.index) { w.set_cover(tags::cover(path)); });
         w.window().on_winit_window_event(|_, event| {
             if let WindowEvent::DroppedFile(path) = event {
-                if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("mp3")) {
+                if is_audio(path) {
                     let path = path.clone();
                     Timer::single_shot(Duration::ZERO, move || open(path));
                 }
@@ -419,7 +535,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     }
-    with(|s| s.volume = system::load_volume());
+    with(|s| {
+        s.volume = system::load_volume();
+        (s.shuffle, s.repeat) = system::load_mode();
+    });
     show();
     if let Ok(listener) = listener {
         std::thread::spawn(move || {

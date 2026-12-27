@@ -22,6 +22,14 @@ pub fn load_volume() -> f32 {
 
 pub fn save_volume(v: f32) { write("volume.txt", v.to_string()); }
 
+pub fn load_mode() -> (bool, u8) {
+    let t = read("mode.txt").unwrap_or_default();
+    let (shuffle, repeat) = t.trim().split_once(' ').unwrap_or(("false", "0"));
+    (shuffle == "true", repeat.parse().unwrap_or(0).min(2))
+}
+
+pub fn save_mode(shuffle: bool, repeat: u8) { write("mode.txt", format!("{shuffle} {repeat}")); }
+
 pub fn load_session() -> Option<(PathBuf, Duration)> {
     let t = read("session.txt")?;
     let (secs, path) = t.split_once('\n')?;
@@ -58,14 +66,17 @@ pub fn register() {
         let exe = exe.display().to_string();
         let write = || -> windows_registry::Result<()> {
             let id = HKCU.create(r"Software\Classes\Nocturne.mp3")?;
-            id.set_string("", "Аудиофайл MP3")?;
+            id.set_string("", "Аудиофайл")?;
             id.create("DefaultIcon")?.set_string("", &format!("\"{exe}\",0"))?;
             id.create(r"shell\open\command")?.set_string("", &format!("\"{exe}\" \"%1\""))?;
-            HKCU.create(r"Software\Classes\.mp3\OpenWithProgids")?.set_string("Nocturne.mp3", "")?;
             let caps = HKCU.create(r"Software\Nocturne\Capabilities")?;
             caps.set_string("ApplicationName", "Nocturne")?;
             caps.set_string("ApplicationDescription", "Лёгкий музыкальный плеер")?;
-            caps.create("FileAssociations")?.set_string(".mp3", "Nocturne.mp3")?;
+            let types = caps.create("FileAssociations")?;
+            for ext in crate::EXT {
+                HKCU.create(format!(r"Software\Classes\.{ext}\OpenWithProgids"))?.set_string("Nocturne.mp3", "")?;
+                types.set_string(format!(".{ext}"), "Nocturne.mp3")?;
+            }
             HKCU.create(r"Software\RegisteredApplications")?.set_string("Nocturne", r"Software\Nocturne\Capabilities")
         };
         if write().is_ok() {
