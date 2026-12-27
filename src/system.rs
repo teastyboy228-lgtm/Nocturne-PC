@@ -1,15 +1,15 @@
 //! Настройки и связь с Windows.
 use std::{path::{Path, PathBuf}, time::Duration};
 
-fn file(name: &str) -> Option<PathBuf> {
+pub fn file(name: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Nocturne").join(name))
 }
 
-fn read(name: &str) -> Option<String> {
+pub fn read(name: &str) -> Option<String> {
     std::fs::read_to_string(file(name)?).ok()
 }
 
-fn write(name: &str, text: String) {
+pub fn write(name: &str, text: String) {
     if let Some(p) = file(name) {
         let _ = p.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(p, text);

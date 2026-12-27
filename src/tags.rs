@@ -1,4 +1,4 @@
-use lofty::{file::TaggedFileExt, tag::Accessor};
+use lofty::{config::WriteOptions, file::{AudioFile, TaggedFileExt}, tag::{Accessor, Tag}};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::path::Path;
 
@@ -25,4 +25,26 @@ pub fn cover(path: &Path) -> Image {
         Some(Image::from_rgba8(buf))
     };
     decode().unwrap_or_default()
+}
+
+/// (название, исполнитель, альбом) для редактора.
+pub fn fields(path: &Path) -> [String; 3] {
+    let file = lofty::read_from_path(path).ok();
+    let tag = file.as_ref().and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
+    let get = |v: Option<std::borrow::Cow<str>>| v.map(|v| v.into_owned()).unwrap_or_default();
+    [get(tag.and_then(|t| t.title())), get(tag.and_then(|t| t.artist())), get(tag.and_then(|t| t.album()))]
+}
+
+pub fn write(path: &Path, [title, artist, album]: [String; 3]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = lofty::read_from_path(path)?;
+    if file.primary_tag_mut().is_none() {
+        let kind = file.primary_tag_type();
+        file.insert_tag(Tag::new(kind));
+    }
+    if let Some(tag) = file.primary_tag_mut() {
+        if title.is_empty() { tag.remove_title() } else { tag.set_title(title) }
+        if artist.is_empty() { tag.remove_artist() } else { tag.set_artist(artist) }
+        if album.is_empty() { tag.remove_album() } else { tag.set_album(album) }
+    }
+    Ok(file.save_to_path(path, WriteOptions::default())?)
 }

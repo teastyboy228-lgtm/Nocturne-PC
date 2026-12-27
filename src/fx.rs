@@ -1,0 +1,81 @@
+//! Эквалайзер, ReplayGain и затухание для кроссфейда поверх декодера.
+use crate::system;
+use lofty::{file::TaggedFileExt, tag::ItemKey};
+use rodio::{source::SeekError, ChannelCount, SampleRate, Source};
+use std::{path::Path, time::Duration};
+
+#[derive(Clone, Copy, Default)]
+pub struct Sound { pub eq: i32, pub rg: bool, pub fade: i32 }
+
+pub fn load() -> Sound {
+    let t = system::read("sound.txt").unwrap_or_default();
+    let mut v = t.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
+    Sound { eq: v.next().unwrap_or(0).clamp(0, 4), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10) }
+}
+
+pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {}", s.eq, s.rg as i32, s.fade)); }
+
+const FREQ: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
+/// Выкл, бас, вокал, рок, верха (дБ по полосам).
+const PRESETS: [[f32; 5]; 5] = [[0.0; 5], [6.0, 4.0, 0.0, 0.0, 0.0], [-2.0, 0.0, 4.0, 3.0, 0.0], [4.0, 2.0, -1.0, 2.0, 4.0], [0.0, 0.0, 0.0, 3.0, 5.0]];
+
+struct Band { c: [f32; 5], z: Vec<[f32; 2]> }
+
+pub struct Fx<S> { inner: S, bands: Vec<Band>, gain: f32, n: u64, fade_from: u64, fade_len: u64 }
+
+fn replay_gain(path: &Path) -> Option<f32> {
+    let file = lofty::read_from_path(path).ok()?;
+    let tag = file.primary_tag().or_else(|| file.first_tag())?;
+    let db: f32 = tag.get_string(ItemKey::ReplayGainTrackGain)?.split_whitespace().next()?.parse().ok()?;
+    Some(10f32.powf(db / 20.0).min(2.0))
+}
+
+pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total: Duration) -> Fx<S> {
+    let sr = inner.sample_rate().get() as f32;
+    let ch = inner.channels().get() as usize;
+    let preset = PRESETS[set.eq as usize];
+    // запас по уровню, чтобы усиление полос не давало клиппинга
+    let mut gain = 10f32.powf(-preset.iter().fold(0f32, |a, &b| a.max(b)) / 20.0);
+    if set.rg { gain *= replay_gain(path).unwrap_or(1.0); }
+    let bands = FREQ.iter().zip(preset).filter(|(f, db)| *db != 0.0 && **f < sr / 2.0).map(|(&f, db)| {
+        let a = 10f32.powf(db / 40.0);
+        let w = std::f32::consts::TAU * f / sr;
+        let (alpha, cos) = (w.sin() / 1.8, w.cos());
+        let a0 = 1.0 + alpha / a;
+        Band { c: [(1.0 + alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha / a) / a0], z: vec![[0.0; 2]; ch] }
+    }).collect();
+    let frames = |d: Duration| (d.as_secs_f64() * sr as f64) as u64;
+    let fade = Duration::from_secs(set.fade as u64);
+    let (fade_from, fade_len) = if set.fade > 0 && total > fade * 2 { (frames(total - fade), frames(fade)) } else { (u64::MAX, 1) };
+    Fx { inner, bands, gain, n: frames(start) * ch as u64, fade_from, fade_len }
+}
+
+impl<S: Source> Iterator for Fx<S> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        let mut x = self.inner.next()? * self.gain;
+        let ch = self.inner.channels().get() as u64;
+        let i = (self.n % ch) as usize;
+        for b in &mut self.bands {
+            let Some(z) = b.z.get_mut(i) else { continue };
+            let y = b.c[0] * x + z[0];
+            z[0] = b.c[1] * x - b.c[3] * y + z[1];
+            z[1] = b.c[2] * x - b.c[4] * y;
+            x = y;
+        }
+        let frame = self.n / ch;
+        if frame >= self.fade_from {
+            x *= (1.0 - (frame - self.fade_from) as f32 / self.fade_len as f32).max(0.0);
+        }
+        self.n += 1;
+        Some(x.clamp(-1.0, 1.0))
+    }
+}
+
+impl<S: Source> Source for Fx<S> {
+    fn current_span_len(&self) -> Option<usize> { self.inner.current_span_len() }
+    fn channels(&self) -> ChannelCount { self.inner.channels() }
+    fn sample_rate(&self) -> SampleRate { self.inner.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.inner.total_duration() }
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> { self.inner.try_seek(pos) }
+}
