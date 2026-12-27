@@ -1,20 +1,44 @@
 //! Настройки и связь с Windows.
-use std::path::PathBuf;
+use std::{path::{Path, PathBuf}, time::Duration};
 
-fn volume_file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Nocturne").join("volume.txt"))
+fn file(name: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Nocturne").join(name))
+}
+
+fn read(name: &str) -> Option<String> {
+    std::fs::read_to_string(file(name)?).ok()
+}
+
+fn write(name: &str, text: String) {
+    if let Some(p) = file(name) {
+        let _ = p.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(p, text);
+    }
 }
 
 pub fn load_volume() -> f32 {
-    volume_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.trim().parse::<f32>().ok()).map_or(1.0, |v| v.clamp(0.0, 1.0))
+    read("volume.txt").and_then(|t| t.trim().parse::<f32>().ok()).map_or(1.0, |v| v.clamp(0.0, 1.0))
 }
 
-pub fn save_volume(v: f32) {
-    if let Some(p) = volume_file() {
-        let _ = p.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::write(p, v.to_string());
-    }
+pub fn save_volume(v: f32) { write("volume.txt", v.to_string()); }
+
+pub fn load_session() -> Option<(PathBuf, Duration)> {
+    let t = read("session.txt")?;
+    let (secs, path) = t.split_once('\n')?;
+    Some((path.into(), Duration::from_secs(secs.parse().ok()?)))
 }
+
+pub fn save_session(path: &Path, at: Duration) {
+    write("session.txt", format!("{}\n{}", at.as_secs(), path.display()));
+}
+
+pub fn load_size() -> Option<(f32, f32)> {
+    let t = read("window.txt")?;
+    let (w, h) = t.trim().split_once(' ')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+pub fn save_size(w: f32, h: f32) { write("window.txt", format!("{w} {h}")); }
 
 /// Разрешает запущенной копии вывести своё окно вперёд.
 pub fn allow_foreground() {

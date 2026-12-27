@@ -6,14 +6,14 @@ mod tags;
 
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
-use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
-use std::{cell::RefCell, fs::File, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, time::Duration};
+use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode, VecModel};
+use std::{cell::RefCell, fs::File, io::{Read, Write}, net::{TcpListener, TcpStream}, path::PathBuf, rc::Rc, time::Duration};
 
 const PORT: u16 = 47653; // только 127.0.0.1: связь между копиями приложения
 
 slint::slint! {
     #[edition = "1.19"]
-    import { VerticalBox } from "std-widgets.slint";
+    import { VerticalBox, ListView } from "std-widgets.slint";
 
     component Btn inherits Rectangle {
         in property <string> text;
@@ -29,8 +29,27 @@ slint::slint! {
     export component Main inherits Window {
         title: "Nocturne";
         icon: @image-url("icon.png");
-        preferred-width: 420px;
-        preferred-height: 240px;
+        preferred-width: 480px;
+        preferred-height: 560px;
+        min-height: 360px;
+        forward-focus: keys;
+        in property <[string]> queue;
+        in property <int> current;
+        callback pick(int); callback nudge(int);
+        changed current => {
+            list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height / 2 - current * 30px));
+        }
+        keys := FocusScope {
+            width: 0;
+            key-pressed(e) => {
+                if e.text == " " { toggle(); return accept; }
+                if e.text == Key.LeftArrow { nudge(-5); return accept; }
+                if e.text == Key.RightArrow { nudge(5); return accept; }
+                if e.text == Key.UpArrow { set-volume(volume + 0.05); return accept; }
+                if e.text == Key.DownArrow { set-volume(volume - 0.05); return accept; }
+                reject
+            }
+        }
         min-width: 360px;
         background: #14111f;
         in property <string> track: "Файл не выбран";
@@ -61,7 +80,21 @@ slint::slint! {
                     Text { text: artist; color: #a9a2c4; overflow: elide; }
                 }
             }
-            Rectangle { vertical-stretch: 1; }
+            list := ListView {
+                vertical-stretch: 1;
+                for name[i] in queue: Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: i == current ? #393157 : row.has-hover ? #241f37 : transparent;
+                    Text {
+                        x: 8px; width: parent.width - 16px; height: 100%;
+                        vertical-alignment: center; overflow: elide;
+                        text: name;
+                        color: i == current ? #f1eefc : #a9a2c4;
+                    }
+                    row := TouchArea { clicked => { pick(i); } }
+                }
+            }
             Rectangle {
                 height: 18px;
                 Rectangle {
@@ -126,6 +159,7 @@ struct State {
     error: Option<String>,
     info: tags::Info,
     volume: f32,
+    resume: Option<Duration>, // позиция из прошлого запуска
     window: Option<Main>, // None, пока приложение живёт в трее
 }
 
@@ -140,6 +174,11 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 /// Файл из командной строки или диалога: очередь = все mp3 из той же папки.
 fn open(path: PathBuf) {
+    open_queue(path);
+    start();
+}
+
+fn open_queue(path: PathBuf) {
     let mut files: Vec<PathBuf> = path
         .parent()
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -154,8 +193,9 @@ fn open(path: PathBuf) {
     with(|s| {
         s.index = index.unwrap_or(0);
         s.files = if index.is_some() { files } else { vec![path] };
+        s.resume = None;
+        if let Some(w) = &s.window { fill_queue(s, w); }
     });
-    start();
 }
 
 fn load(s: &mut State) -> Result<(), String> {
@@ -173,20 +213,24 @@ fn load(s: &mut State) -> Result<(), String> {
     s.total = source.total_duration().unwrap_or_default();
     player.append(source);
     player.play();
+    if let Some(at) = s.resume.take() { let _ = player.try_seek(at); }
     s.info = tags::read(path);
     if let Some(w) = &s.window { w.set_cover(tags::cover(path)); }
     Ok(())
 }
 
 fn start() {
-    with(|s| s.error = load(s).err());
+    with(|s| {
+        s.error = load(s).err();
+        save_session(s);
+    });
     update();
 }
 
 fn step(delta: isize) {
     let moved = with(|s| {
         let i = s.index.checked_add_signed(delta).filter(|&i| i < s.files.len());
-        if let Some(i) = i { s.index = i; }
+        if let Some(i) = i { s.index = i; s.resume = None; }
         i.is_some()
     });
     if moved { start(); }
@@ -218,6 +262,7 @@ fn update() {
         }
     });
     with(|s| {
+        if !playing { save_session(s); }
         let loaded = !s.info.title.is_empty();
         let full = if s.info.artist.is_empty() { s.info.title.clone() } else { format!("{} — {}", s.info.artist, s.info.title) };
         media::publish(loaded.then_some(full.as_str()), playing);
@@ -230,7 +275,8 @@ fn w_refresh(s: &State, name: Option<String>, playing: bool) {
         let Some(w) = &s.window else { return };
         w.set_artist(s.info.artist.as_str().into());
         w.set_volume(s.volume);
-        let pos = s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| p.get_pos());
+        let pos = position(s);
+        w.set_current(s.index as i32);
         let mmss = |d: Duration| format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60);
         w.set_track(s.error.clone().or(name).unwrap_or_else(|| "Файл не выбран".into()).into());
         w.set_time(format!("{} / {}", mmss(pos), mmss(s.total)).into());
@@ -260,7 +306,59 @@ fn seek(x: f32) {
     update();
 }
 
+fn position(s: &State) -> Duration {
+    s.resume.unwrap_or_else(|| s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| p.get_pos()))
+}
+
+fn fill_queue(s: &State, w: &Main) {
+    let names: Vec<slint::SharedString> = s.files.iter()
+        .map(|p| p.file_stem().unwrap_or_default().to_string_lossy().as_ref().into())
+        .collect();
+    w.set_queue(Rc::new(VecModel::from(names)).into());
+}
+
+fn save_session(s: &State) {
+    if let Some(path) = s.files.get(s.index) { system::save_session(path, position(s)); }
+}
+
+fn save_size(s: &State) {
+    let Some(w) = &s.window else { return };
+    let w = w.window();
+    if !w.is_maximized() && !w.is_minimized() {
+        let size = w.size().to_logical(w.scale_factor());
+        system::save_size(size.width, size.height);
+    }
+}
+
+fn play(index: i32) {
+    with(|s| { s.index = index.max(0) as usize; s.resume = None; });
+    start();
+}
+
+fn nudge(secs: i32) {
+    let x = with(|s| (!s.total.is_zero()).then(|| (position(s).as_secs_f32() + secs as f32) / s.total.as_secs_f32()));
+    if let Some(x) = x { seek(x); }
+}
+
+/// Показывает прошлый трек, не открывая аудиоустройство и не играя.
+fn restore() {
+    let Some((path, at)) = system::load_session() else { return };
+    let total = File::open(&path).ok().and_then(|f| Decoder::try_from(f).ok()).and_then(|d| d.total_duration());
+    let Some(total) = total else { return };
+    open_queue(path);
+    with(|s| {
+        s.total = total;
+        s.resume = Some(at);
+        if let Some(path) = s.files.get(s.index) {
+            s.info = tags::read(path);
+            if let Some(w) = &s.window { w.set_cover(tags::cover(path)); }
+        }
+    });
+    update();
+}
+
 fn tick() {
+    with(|s| if position(s).as_secs() % 10 == 0 { save_session(s) });
     let ended = with(|s| s.audio.as_ref().is_some_and(|(_, p)| p.empty()));
     if ended { step(1); }
     update();
@@ -276,6 +374,12 @@ fn show() {
         w.on_next(|| step(1));
         w.on_toggle(toggle);
         w.on_seek(seek);
+        w.on_pick(play);
+        w.on_nudge(nudge);
+        if let Some((width, height)) = system::load_size() {
+            w.window().set_size(slint::LogicalSize::new(width, height));
+        }
+        with(|s| fill_queue(s, &w));
         w.on_set_volume(set_volume);
         with(|s| if let Some(path) = s.files.get(s.index) { w.set_cover(tags::cover(path)); });
         w.window().on_winit_window_event(|_, event| {
@@ -289,6 +393,7 @@ fn show() {
         });
         w.window().on_close_requested(|| {
             // окно уничтожаем после выхода из обработчика
+            with(|s| { save_size(s); save_session(s); });
             Timer::single_shot(Duration::ZERO, || drop(with(|s| s.window.take())));
             CloseRequestResponse::HideWindow
         });
@@ -341,8 +446,12 @@ fn main() -> Result<(), slint::PlatformError> {
     tray.on_toggle(toggle);
     tray.on_next(|| step(1));
     tray.on_register(system::register);
-    tray.on_quit(|| { let _ = slint::quit_event_loop(); });
+    tray.on_quit(|| {
+        with(|s| { save_size(s); save_session(s); }); let _ = slint::quit_event_loop(); });
     tray.show()?;
-    if let Some(path) = arg { open(path); }
+    match arg {
+        Some(path) => open(path),
+        None => restore(),
+    }
     slint::run_event_loop_until_quit()
 }
