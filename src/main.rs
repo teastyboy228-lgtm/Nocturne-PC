@@ -49,6 +49,7 @@ struct State {
     counted: Option<PathBuf>,    // уже учтён в статистике
     lyrics: Vec<lyrics::Line>,
     lyrics_of: Option<PathBuf>,  // для какого файла загружен текст
+    found_cover: Option<Vec<u8>>, // обложка из поиска, ещё не сохранена
     edit_path: Option<PathBuf>,  // файл, открытый в редакторе тегов
     opt: system::Options,
     sound: fx::Sound,
@@ -92,6 +93,8 @@ fn show() {
         w.on_save_tags(save_tags);
         w.on_lyric_click(lyric_click);
         w.on_find_lyrics(find_lyrics);
+        w.on_find_tags(find_tags);
+        w.on_pick_lyrics_dir(pick_lyrics_dir);
         w.on_option(|k| option(&k));
         w.on_open_view(|k| open_view(k.to_string()));
         w.on_play_item(play_from);
@@ -133,7 +136,10 @@ fn show() {
             }
             // окно уничтожаем после выхода из обработчика
             with(|s| { save_size(s); save_session(s); });
-            Timer::single_shot(Duration::ZERO, || drop(with(|s| s.window.take())));
+            Timer::single_shot(Duration::ZERO, || {
+                drop(with(|s| s.window.take()));
+                forget_covers(None);
+            });
             CloseRequestResponse::HideWindow
         });
         with(|s| s.window = Some(w));
@@ -172,6 +178,8 @@ fn shutdown() -> ! {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // сборка с panic = "abort": перед падением записываем причину
+    std::panic::set_hook(Box::new(|info| log(&format!("сбой: {info}"))));
     let arg = std::env::args_os().skip(1).find(|a| a != "--tray").map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into()));
     let listener = TcpListener::bind(("127.0.0.1", PORT));
     if listener.is_err() {

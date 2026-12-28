@@ -57,6 +57,8 @@ pub(crate) fn open_view(key: String) {
         let home = s.view == "home";
         if s.view == "tags" {
             s.edit_path = s.files.get(s.index).cloned();
+            s.found_cover = None;
+            if let Some(w) = &s.window { w.set_has_found_cover(false); }
             if let (Some(w), Some(p)) = (&s.window, &s.edit_path) {
                 let [title, artist, album] = tags::fields(p);
                 w.set_edit_title(title.into());
@@ -78,7 +80,26 @@ pub(crate) fn open_view(key: String) {
     });
 }
 
-/// Щелчок по треку: показанный список становится очередью.
+// Щелчок по треку: показанный список становится очередью.
+thread_local! {
+    // обложки главной декодируются один раз, пока открыто окно
+    static COVERS: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>> = Default::default();
+}
+
+fn cached_cover(path: &Path) -> slint::Image {
+    COVERS.with_borrow_mut(|c| {
+        if c.len() > 200 { c.clear(); }
+        c.entry(path.into()).or_insert_with(|| tags::cover(path)).clone()
+    })
+}
+
+pub(crate) fn forget_covers(path: Option<&Path>) {
+    COVERS.with_borrow_mut(|c| match path {
+        Some(p) => { c.remove(p); }
+        None => c.clear(),
+    });
+}
+
 pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
     let (kind, rest) = key.split_once(':')?;
     let badge = match kind {
@@ -97,7 +118,7 @@ pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
         }
     };
     let sub = if home::pins().contains(&key) { format!("Закреплено · {sub}") } else { sub };
-    Some(Card { name: name.into(), sub: sub.into(), cover: tags::cover(&first), key: key.into(), badge: badge.into() })
+    Some(Card { name: name.into(), sub: sub.into(), cover: cached_cover(&first), key: key.into(), badge: badge.into() })
 }
 
 pub(crate) fn show_home(s: &mut State) {
@@ -186,11 +207,19 @@ pub(crate) fn save_tags() {
     with(|s| {
         let (Some(w), Some(p)) = (&s.window, &s.edit_path) else { return };
         let values = [w.get_edit_title(), w.get_edit_artist(), w.get_edit_album()].map(|v| v.to_string());
-        match tags::write(p, values) {
-            Ok(()) => w.set_edit_status("Сохранено".into()),
+        match tags::write(p, values, s.found_cover.as_deref().filter(|_| w.get_use_cover())) {
+            Ok(()) => { forget_covers(Some(p)); w.set_edit_status("Сохранено".into()) }
             Err(e) => w.set_edit_status(format!("Не сохранено: {e}").into()),
         }
-        if s.files.get(s.index) == Some(p) { s.info = tags::read(p); }
+        // размер файла изменился: играющий трек открываем заново с того же места
+        if s.files.get(s.index) == Some(p) {
+            s.info = tags::read(p);
+            if let Some(paused) = s.audio.as_ref().filter(|(_, pl)| !pl.empty()).map(|(_, pl)| pl.is_paused()) {
+                s.resume = Some(position(s));
+                s.error = load(s).err();
+                if let (true, Some((_, pl))) = (paused, &s.audio) { pl.pause(); }
+            }
+        }
     });
     update();
 }
@@ -317,6 +346,7 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         w.set_o_click(s.opt.click);
         w.set_o_mini(s.opt.mini);
         w.set_o_auto(system::autostart());
+        w.set_lyrics_dir(lyrics::folder().map_or_else(String::new, |d| d.display().to_string()).into());
         w.set_shuffle(s.shuffle);
         w.set_eq(s.sound.eq);
         w.set_rg(s.sound.rg);
@@ -378,8 +408,8 @@ pub(crate) fn find_lyrics() {
     let job = with(|s| {
         let w = s.window.as_ref()?;
         let path = s.files.get(s.index)?.clone();
-        if path.with_extension("lrc").exists() {
-            w.set_lyric_status("Рядом уже есть .lrc без меток, он не перезаписывается".into());
+        if path.with_extension("lrc").exists() || lyrics::target(&path).exists() {
+            w.set_lyric_status("Уже есть .lrc без меток, он не перезаписывается".into());
             return None;
         }
         if s.info.artist.is_empty() {
@@ -394,7 +424,7 @@ pub(crate) fn find_lyrics() {
         let result = online::synced_lyrics(&artist, &title, seconds);
         let _ = slint::invoke_from_event_loop(move || {
             let message = match result {
-                Ok(text) => match std::fs::write(path.with_extension("lrc"), text) {
+                Ok(text) => match std::fs::write(lyrics::target(&path), text) {
                     Ok(()) => { with(|s| s.lyrics_of = None); None }
                     Err(e) => Some(format!("Не удалось сохранить: {e}")),
                 },
@@ -405,5 +435,51 @@ pub(crate) fn find_lyrics() {
                 with(|s| if let Some(w) = &s.window { if s.files.get(s.index) == Some(&path) { w.set_lyric_status(m.into()); } });
             }
         });
+    });
+}
+
+pub(crate) fn pick_lyrics_dir(reset: bool) {
+    if reset {
+        lyrics::set_folder(None);
+    } else {
+        let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
+        lyrics::set_folder(Some(&dir));
+    }
+    with(|s| s.lyrics_of = None);
+    update();
+}
+
+/// Подставляет найденное в поля; в файл пишется только по «Сохранить».
+pub(crate) fn find_tags() {
+    let job = with(|s| {
+        let w = s.window.as_ref()?;
+        let path = s.edit_path.clone()?;
+        let (artist, title) = (w.get_edit_artist(), w.get_edit_title());
+        let query = if title.is_empty() { stem(&path).to_string() } else { format!("{artist} {title}") };
+        let length = File::open(&path).ok().and_then(|f| Decoder::try_from(f).ok()).and_then(|d| d.total_duration())?;
+        w.set_edit_status("Ищу…".into());
+        Some((path, query, length.as_secs_f64()))
+    });
+    let Some((path, query, seconds)) = job else { return };
+    std::thread::spawn(move || {
+        let result = online::find_tags(&query, seconds);
+        let _ = slint::invoke_from_event_loop(move || with(|s| {
+            if s.edit_path.as_ref() != Some(&path) { return; }
+            let Some(w) = &s.window else { return };
+            match result {
+                Ok(f) => {
+                    w.set_edit_title(f.title.into());
+                    w.set_edit_artist(f.artist.into());
+                    w.set_edit_album(f.album.into());
+                    let image = f.cover.as_deref().map(tags::picture);
+                    w.set_has_found_cover(image.is_some());
+                    w.set_found_cover(image.unwrap_or_default());
+                    w.set_use_cover(tags::cover(&path).size().width == 0);
+                    s.found_cover = f.cover;
+                    w.set_edit_status("Найдено. Проверьте и нажмите «Сохранить в файл»".into());
+                }
+                Err(e) => w.set_edit_status(e.into()),
+            }
+        }));
     });
 }

@@ -1,4 +1,4 @@
-use lofty::{config::WriteOptions, file::{AudioFile, TaggedFileExt}, tag::{Accessor, Tag}};
+use lofty::{config::WriteOptions, file::{AudioFile, TaggedFileExt}, picture::{MimeType, Picture, PictureType}, tag::{Accessor, Tag}};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::path::Path;
 
@@ -17,14 +17,17 @@ pub fn read(path: &Path) -> Info {
 
 /// Обложка декодируется только для открытого окна и сразу уменьшается.
 pub fn cover(path: &Path) -> Image {
-    let decode = || {
-        let file = lofty::read_from_path(path).ok()?;
+    let data = lofty::read_from_path(path).ok().and_then(|file| {
         let tag = file.primary_tag().or_else(|| file.first_tag())?;
-        let small = image::load_from_memory(tag.pictures().first()?.data()).ok()?.thumbnail(192, 192).into_rgba8();
-        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(small.as_raw(), small.width(), small.height());
-        Some(Image::from_rgba8(buf))
-    };
-    decode().unwrap_or_default()
+        Some(tag.pictures().first()?.data().to_vec())
+    });
+    data.map_or_else(Image::default, |d| picture(&d))
+}
+
+pub fn picture(data: &[u8]) -> Image {
+    let Ok(img) = image::load_from_memory(data) else { return Image::default() };
+    let small = img.thumbnail(192, 192).into_rgba8();
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(small.as_raw(), small.width(), small.height()))
 }
 
 /// (название, исполнитель, альбом) для редактора.
@@ -35,7 +38,7 @@ pub fn fields(path: &Path) -> [String; 3] {
     [get(tag.and_then(|t| t.title())), get(tag.and_then(|t| t.artist())), get(tag.and_then(|t| t.album()))]
 }
 
-pub fn write(path: &Path, [title, artist, album]: [String; 3]) -> Result<(), Box<dyn std::error::Error>> {
+pub fn write(path: &Path, [title, artist, album]: [String; 3], cover: Option<&[u8]>) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = lofty::read_from_path(path)?;
     if file.primary_tag_mut().is_none() {
         let kind = file.primary_tag_type();
@@ -45,6 +48,10 @@ pub fn write(path: &Path, [title, artist, album]: [String; 3]) -> Result<(), Box
         if title.is_empty() { tag.remove_title() } else { tag.set_title(title) }
         if artist.is_empty() { tag.remove_artist() } else { tag.set_artist(artist) }
         if album.is_empty() { tag.remove_album() } else { tag.set_album(album) }
+        if let Some(data) = cover {
+            tag.remove_picture_type(PictureType::CoverFront);
+            tag.push_picture(Picture::unchecked(data.to_vec()).pic_type(PictureType::CoverFront).mime_type(MimeType::Jpeg).build());
+        }
     }
     Ok(file.save_to_path(path, WriteOptions::default())?)
 }

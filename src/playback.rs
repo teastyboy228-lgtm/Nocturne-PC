@@ -68,6 +68,14 @@ pub(crate) fn start() {
     with(|s| s.counted = None);
     with(|s| {
         s.error = load(s).err();
+        // битый или удалённый файл не должен останавливать очередь
+        for _ in 1..s.files.len() {
+            let Some(e) = s.error.as_ref().filter(|e| e.starts_with("Не открывается") || e.starts_with("Не декодируется")) else { break };
+            log(&format!("пропущен {:?}: {e}", s.files.get(s.index)));
+            let Some(i) = neighbor(s, 1) else { break };
+            s.index = i;
+            s.error = load(s).err();
+        }
         save_session(s);
         if let (None, Some(p)) = (&s.error, s.files.get(s.index)) { library::remember(p); }
     });

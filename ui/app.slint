@@ -69,7 +69,13 @@ export component Main inherits Window {
     in property <bool> synced;
     in property <string> lyric-status;
     in property <[string]> stats;
-    callback find-lyrics(); callback look-changed(); callback toggle-compact();
+    callback find-lyrics();
+    callback find-tags();
+    in property <image> found-cover;
+    in property <bool> has-found-cover;
+    in-out property <bool> use-cover;
+    in property <string> lyrics-dir;
+    callback pick-lyrics-dir(bool); callback look-changed(); callback toggle-compact();
     changed view-key => { confirm = false; }
     init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
     changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
@@ -166,7 +172,14 @@ export component Main inherits Window {
                     LineEdit { text <=> root.edit-artist; }
                     Text { text: "Альбом"; color: Th.dim; }
                     LineEdit { text <=> root.edit-album; }
-                    HorizontalLayout { alignment: start; Btn { text: "Сохранить в файл"; main: true; clicked => { save-tags(); } } }
+                    HorizontalLayout { spacing: 8px; alignment: start;
+                        Btn { text: "Найти в интернете"; clicked => { find-tags(); } }
+                        Btn { text: "Сохранить в файл"; main: true; clicked => { save-tags(); } }
+                    }
+                    if has-found-cover: HorizontalLayout { spacing: 10px; alignment: start;
+                        Image { width: 72px; height: 72px; source: found-cover; image-fit: ImageFit.cover; }
+                        VerticalLayout { alignment: center; Btn { text: use-cover ? "Обложка: заменить" : "Обложка: оставить"; main: use-cover; clicked => { use-cover = !use-cover; } } }
+                    }
                     Text { text: edit-status; color: Th.dim; wrap: word-wrap; }
                 }
                 if view-key == "home": Flickable {
@@ -255,7 +268,7 @@ export component Main inherits Window {
             HorizontalLayout {
                 VerticalLayout { width: 190px; padding: 10px; spacing: 4px; alignment: start;
                     Text { text: "Настройки"; color: Th.text; font-size: 18px; font-weight: 700; height: 36px; }
-                    for label[i] in ["Общие", "Темы", "Мини-плеер", "Звук", "Клавиши", "О приложении"]:
+                    for label[i] in ["Общие", "Темы", "Мини-плеер", "Звук", "Клавиши", "О приложении", "Хранилище"]:
                         Line { text: label; active: settings == i; clicked => { settings = i; } }
                 }
                 VerticalLayout { padding: 18px; spacing: 10px; horizontal-stretch: 1;
@@ -291,6 +304,15 @@ export component Main inherits Window {
                     if settings == 4: VerticalLayout { spacing: 8px; alignment: start;
                         for line in ["Пробел: играть или пауза", "← →: перемотка на 5 секунд", "↑ ↓: громкость", "Esc: закрыть настройки", "Медиаклавиши работают и из трея"]:
                             Text { text: line; color: Th.text; }
+                    }
+                    if settings == 6: VerticalLayout { spacing: 10px; alignment: start;
+                        Text { text: "Папка для текстов песен"; color: Th.text; font-weight: 700; }
+                        Text { text: lyrics-dir == "" ? "Рядом с треками" : lyrics-dir; color: Th.dim; wrap: word-wrap; }
+                        HorizontalLayout { spacing: 8px; alignment: start;
+                            Btn { text: "Выбрать папку"; main: true; clicked => { pick-lyrics-dir(false); } }
+                            Btn { text: "Рядом с треками"; clicked => { pick-lyrics-dir(true); } }
+                        }
+                        Text { text: "Сюда сохраняются найденные тексты. Файлы .lrc рядом с треками тоже читаются."; color: Th.dim; font-size: 11px; wrap: word-wrap; }
                     }
                     if settings == 5: VerticalLayout { spacing: 8px; alignment: start;
                         Text { text: "Nocturne для Windows"; color: Th.text; font-size: 18px; }

@@ -1,6 +1,7 @@
 //! Тексты песен: файл .lrc рядом с треком или тег. Всё локально.
 use lofty::{file::TaggedFileExt, tag::ItemKey};
-use std::path::Path;
+use crate::system;
+use std::path::{Path, PathBuf};
 
 /// Строка текста; `at` — секунды от начала, если текст синхронизирован.
 pub struct Line { pub at: Option<f32>, pub text: String }
@@ -45,8 +46,29 @@ pub fn parse(text: &str) -> Vec<Line> {
     synced
 }
 
+/// Папка для текстов, выбранная в настройках.
+pub fn folder() -> Option<PathBuf> {
+    system::read("lyrics_dir.txt").filter(|t| !t.is_empty()).map(PathBuf::from)
+}
+
+pub fn set_folder(dir: Option<&Path>) {
+    system::write("lyrics_dir.txt", dir.map_or_else(String::new, |d| d.display().to_string()));
+}
+
+fn in_folder(path: &Path) -> Option<PathBuf> {
+    let mut name = path.file_stem()?.to_os_string();
+    name.push(".lrc");
+    Some(folder()?.join(name))
+}
+
+/// Куда сохранять найденный текст: в выбранную папку или рядом с треком.
+pub fn target(path: &Path) -> PathBuf {
+    in_folder(path).unwrap_or_else(|| path.with_extension("lrc"))
+}
+
 pub fn load(path: &Path) -> Vec<Line> {
-    if let Ok(bytes) = std::fs::read(path.with_extension("lrc")) { return parse(&decode(&bytes)); }
+    let saved = std::fs::read(path.with_extension("lrc")).ok().or_else(|| std::fs::read(in_folder(path)?).ok());
+    if let Some(bytes) = saved { return parse(&decode(&bytes)); }
     let text = lofty::read_from_path(path).ok().and_then(|f| {
         let tag = f.primary_tag().or_else(|| f.first_tag())?;
         tag.get_string(ItemKey::Lyrics).or_else(|| tag.get_string(ItemKey::UnsyncLyrics)).map(String::from)
