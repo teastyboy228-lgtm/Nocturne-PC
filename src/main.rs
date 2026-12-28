@@ -5,6 +5,7 @@ mod home;
 mod library;
 mod lyrics;
 mod media;
+mod online;
 mod playback;
 mod views;
 mod system;
@@ -90,6 +91,7 @@ fn show() {
         w.on_sound(sound);
         w.on_save_tags(save_tags);
         w.on_lyric_click(lyric_click);
+        w.on_find_lyrics(find_lyrics);
         w.on_option(|k| option(&k));
         w.on_open_view(|k| open_view(k.to_string()));
         w.on_play_item(play_from);

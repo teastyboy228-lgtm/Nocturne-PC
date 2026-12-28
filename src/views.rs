@@ -9,6 +9,7 @@ pub(crate) fn source_title(key: &str) -> String {
         "sound" => "Звук".into(),
         "tags" => "Теги трека".into(),
         "lyr" => "Текст песни".into(),
+        "stat" => "Статистика".into(),
         "top" => "Часто слушаю".into(),
         "old" => "Давно не слушал".into(),
         "new" => "Новое".into(),
@@ -64,11 +65,12 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat") { Vec::new() } else { library::tracks(&s.view) };
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
         if home { show_home(s); }
+        if s.view == "stat" { show_stats(s); }
         let Some(w) = &s.window else { return };
         w.set_view_title(source_title(&s.view).into());
         w.set_view_key(s.view.as_str().into());
@@ -299,6 +301,8 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
             if s.lyrics_of != path {
                 s.lyrics = path.as_deref().map_or_else(Vec::new, lyrics::load);
                 s.lyrics_of = path;
+                w.set_synced(s.lyrics.iter().any(|l| l.at.is_some()));
+                w.set_lyric_status("".into());
                 w.set_lyrics(model(s.lyrics.iter().map(|l| l.text.as_str().into()).collect::<Vec<slint::SharedString>>()));
             }
             let now = pos.as_secs_f32() + 0.3;
@@ -344,4 +348,62 @@ pub(crate) fn lyric_click(i: i32) {
         (!s.total.is_zero()).then(|| at / s.total.as_secs_f32())
     });
     if let Some(x) = x { seek(x); }
+}
+
+fn show_stats(s: &State) {
+    let Some(w) = &s.window else { return };
+    let stats = library::stats();
+    let mut top: Vec<_> = stats.iter().collect();
+    top.sort_by_key(|(_, v)| std::cmp::Reverse(v.0));
+    let mut artists = std::collections::HashMap::<String, u32>::new();
+    for (p, v) in &top {
+        if let Some((a, _)) = stem(p).split_once(" - ") { *artists.entry(a.into()).or_default() += v.0; }
+    }
+    let mut artists: Vec<_> = artists.into_iter().collect();
+    artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let week = top.iter().filter(|(_, v)| library::now().saturating_sub(v.1) < 7 * 86_400).count();
+    let mut lines = vec![
+        format!("Прослушиваний: {}", top.iter().map(|(_, v)| v.0).sum::<u32>()),
+        format!("Разных треков: {}, из них за последнюю неделю: {week}", top.len()),
+        String::new(), "Топ треков".into(),
+    ];
+    lines.extend(top.iter().take(10).enumerate().map(|(i, (p, v))| format!("{}. {}  ·  {}×", i + 1, stem(p), v.0)));
+    lines.extend([String::new(), "Топ исполнителей".into()]);
+    lines.extend(artists.iter().take(10).enumerate().map(|(i, (a, n))| format!("{}. {a}  ·  {n}×", i + 1)));
+    w.set_stats(model(lines.into_iter().map(slint::SharedString::from).collect()));
+}
+
+/// Поиск идёт в отдельном потоке, окно не подвисает.
+pub(crate) fn find_lyrics() {
+    let job = with(|s| {
+        let w = s.window.as_ref()?;
+        let path = s.files.get(s.index)?.clone();
+        if path.with_extension("lrc").exists() {
+            w.set_lyric_status("Рядом уже есть .lrc без меток, он не перезаписывается".into());
+            return None;
+        }
+        if s.info.artist.is_empty() {
+            w.set_lyric_status("Заполните исполнителя в «Теги трека»".into());
+            return None;
+        }
+        w.set_lyric_status("Ищу…".into());
+        Some((path, s.info.artist.clone(), s.info.title.clone(), s.total.as_secs_f64()))
+    });
+    let Some((path, artist, title, seconds)) = job else { return };
+    std::thread::spawn(move || {
+        let result = online::synced_lyrics(&artist, &title, seconds);
+        let _ = slint::invoke_from_event_loop(move || {
+            let message = match result {
+                Ok(text) => match std::fs::write(path.with_extension("lrc"), text) {
+                    Ok(()) => { with(|s| s.lyrics_of = None); None }
+                    Err(e) => Some(format!("Не удалось сохранить: {e}")),
+                },
+                Err(e) => Some(e),
+            };
+            update();
+            if let Some(m) = message {
+                with(|s| if let Some(w) = &s.window { if s.files.get(s.index) == Some(&path) { w.set_lyric_status(m.into()); } });
+            }
+        });
+    });
 }

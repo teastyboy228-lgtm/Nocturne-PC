@@ -65,7 +65,11 @@ export component Main inherits Window {
     callback save-tags();
     in property <[string]> lyrics;
     in property <int> lyric-line; // -1: без синхронизации
-    callback lyric-click(int); callback look-changed(); callback toggle-compact();
+    callback lyric-click(int);
+    in property <bool> synced;
+    in property <string> lyric-status;
+    in property <[string]> stats;
+    callback find-lyrics(); callback look-changed(); callback toggle-compact();
     changed view-key => { confirm = false; }
     init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
     changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
@@ -97,6 +101,7 @@ export component Main inherits Window {
                     Line { icon: "M 4 2 L 13 0 V 11 H 9 V 8 H 11 V 3 L 6 4 V 14 H 2 V 11 H 4 Z"; text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
                 }
                 Line { icon: "M 2 0 H 9 L 12 3 V 14 H 2 Z"; text: "Открыть файл…"; clicked => { open(); } }
+                Line { icon: "M 0 7 H 3 V 14 H 0 Z M 5 0 H 9 V 14 H 5 Z M 11 4 H 14 V 14 H 11 Z"; text: "Статистика"; active: view-key == "stat"; clicked => { open-view("stat"); } }
                 Line { icon: "M 0 0 H 7 L 14 7 L 7 14 L 0 7 Z"; text: "Теги трека"; active: view-key == "tags"; clicked => { open-view("tags"); } }
                                     Line { icon: "M 0 2 H 8 V 0 H 10 V 2 H 14 V 4 H 10 V 6 H 8 V 4 H 0 Z M 0 10 H 4 V 8 H 6 V 10 H 14 V 12 H 6 V 14 H 4 V 12 H 0 Z"; text: "Настройки"; active: settings >= 0; clicked => { settings = 0; } }
             } }
@@ -104,7 +109,7 @@ export component Main inherits Window {
                 padding: 14px; spacing: 10px; horizontal-stretch: 1;
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
+                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -130,6 +135,14 @@ export component Main inherits Window {
                         for f in folders: Btn { text: f.name; main: view-key == f.key; clicked => { open-view(f.key); } }
                         Btn { text: "+ Папка"; clicked => { lib("add-folder", ""); } }
                     }
+                }
+                if view-key == "lyr" && !synced: HorizontalLayout {
+                    spacing: 10px; alignment: start;
+                    Btn { text: "Найти синхронный текст"; clicked => { find-lyrics(); } }
+                    Text { text: lyric-status; color: Th.dim; vertical-alignment: center; }
+                }
+                if view-key == "stat": ListView {
+                    for line in stats: Rectangle { height: 28px; Text { width: 100%; height: 100%; text: line; color: Th.text; overflow: elide; vertical-alignment: center; } }
                 }
                 if view-key == "lyr" && lyrics.length == 0: Text { text: "Текста нет. Положите рядом с треком файл .lrc с тем же именем или добавьте текст в теги."; color: Th.dim; wrap: word-wrap; vertical-stretch: 1; }
                 if view-key == "lyr" && lyrics.length > 0: ListView {
@@ -164,7 +177,7 @@ export component Main inherits Window {
                         Shelf { title: "Плейлисты"; cards: lists; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
                     }
                 }
-                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr": ListView {
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat": ListView {
                     for item in rows: ContextMenuArea {
                         height: 32px;
                         Menu {
