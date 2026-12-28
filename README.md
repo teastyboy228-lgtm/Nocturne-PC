@@ -18,3 +18,9 @@
     powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 Удаление: uninstall.ps1.
+
+## Код
+
+- `ui/` — интерфейс (Slint)
+- `src/playback.rs` — воспроизведение, `src/views.rs` — экраны и действия
+- `src/library.rs`, `home.rs` — списки и главная; `fx.rs` — звук; `system.rs`, `media.rs` — Windows

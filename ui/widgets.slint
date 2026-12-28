@@ -1,0 +1,91 @@
+import { ListView } from "std-widgets.slint";
+import { Th } from "theme.slint";
+
+export struct Row { name: string, id: int }
+export struct Item { name: string, key: string }
+export struct Card { name: string, sub: string, cover: image, key: string, badge: string }
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> main;
+    callback clicked();
+    height: 34px;
+    min-width: t.preferred-width + 20px;
+    border-radius: 17px;
+    background: main ? Th.accent : area.has-hover ? Th.selected : Th.surface;
+    t := Text { text: root.text; color: main ? Th.on-accent : Th.text; }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+export component Line inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 32px;
+    border-radius: 8px;
+    background: active ? Th.selected : a.has-hover ? Th.surface : transparent;
+    Text { x: 10px; width: parent.width - 20px; height: 100%; vertical-alignment: center; overflow: elide; text: root.text; color: root.active ? Th.text : Th.dim; }
+    a := TouchArea { clicked => { root.clicked(); } }
+}
+export component Icon inherits Rectangle {
+    in property <string> shape;
+    in property <color> ink: Th.text;
+    callback clicked();
+    width: 36px; height: 36px; border-radius: 18px;
+    Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: shape; fill: ink; }
+    TouchArea { clicked => { root.clicked(); } }
+}
+export component Slide inherits Rectangle {
+    in property <float> value;
+    callback set(float);
+    height: 16px;
+    Rectangle { height: 4px; border-radius: 2px; background: Th.selected;
+        Rectangle { x: 0; width: parent.width * value; border-radius: 2px; background: Th.accent; } }
+    t := TouchArea { clicked => { set(self.mouse-x / self.width); } }
+}
+
+export component Shelf inherits Rectangle {
+    in property <string> title;
+    in property <[Card]> cards;
+    callback play(string); callback pin(string);
+    height: cards.length == 0 ? 0px : 238px;
+    visible: cards.length > 0;
+    Text { x: 0; y: 0; text: title; color: Th.text; font-size: 20px; font-weight: 700; }
+    Icon { x: parent.width - 76px; y: 0; shape: "M 10 0 L 12 2 L 7 7 L 12 12 L 10 14 L 3 7 Z"; clicked => { f.content-x = min(0px, f.content-x + f.width * 0.8); } }
+    Icon { x: parent.width - 36px; y: 0; shape: "M 4 0 L 11 7 L 4 14 L 2 12 L 7 7 L 2 2 Z"; clicked => { f.content-x = max(min(0px, f.width - f.content-width), f.content-x - f.width * 0.8); } }
+    f := Flickable {
+        x: 0; y: 40px; width: parent.width; height: 194px;
+        content-width: cards.length * 162px;
+        for c[i] in cards: ContextMenuArea {
+            x: i * 162px; y: 0; width: 150px; height: 194px;
+            Menu { MenuItem { title: "Закрепить / открепить"; activated => { root.pin(c.key); } } }
+            Rectangle { x: 0; y: 0; width: 150px; height: 150px; border-radius: 10px; clip: true; background: Th.surface;
+                Image { width: 100%; height: 100%; source: c.cover; image-fit: ImageFit.cover; }
+                // рамка микса: полосы сверху и снизу с крупным номером
+                if c.badge != "": Rectangle { x: 0; y: 0; width: 100%; height: 22px; background: Th.accent.with-alpha(0.55); }
+                if c.badge != "": Rectangle { x: 0; y: parent.height - self.height; width: 100%; height: 36px; background: Th.accent.with-alpha(0.9);
+                    Text { x: 8px; width: parent.width - 16px; height: 100%; vertical-alignment: center; text: c.badge; color: Th.on-accent; font-size: 17px; font-weight: 700; overflow: elide; } } }
+            Text { x: 0; y: 156px; width: 150px; text: c.name; color: Th.text; overflow: elide; }
+            Text { x: 0; y: 175px; width: 150px; text: c.sub; color: Th.dim; font-size: 11px; overflow: elide; }
+            TouchArea { clicked => { root.play(c.key); } }
+        }
+    }
+}
+
+export component Setting inherits Rectangle {
+    in property <string> title;
+    in property <string> info;
+    in property <bool> on;
+    callback clicked();
+    height: 64px; border-radius: 10px; background: Th.surface;
+    HorizontalLayout {
+        padding: 14px; spacing: 12px;
+        VerticalLayout { alignment: center; spacing: 4px; horizontal-stretch: 1;
+            Text { text: title; color: Th.text; font-weight: 700; overflow: elide; }
+            Text { text: info; color: Th.dim; font-size: 11px; overflow: elide; } }
+        VerticalLayout { alignment: center;
+            Rectangle { width: 42px; height: 22px; border-radius: 11px; background: on ? Th.accent : Th.selected;
+                Rectangle { x: on ? 22px : 2px; y: 2px; width: 18px; height: 18px; border-radius: 9px; background: #ffffff; } } }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+

@@ -1,0 +1,287 @@
+import { ListView, LineEdit, Palette } from "std-widgets.slint";
+import { Th } from "theme.slint";
+import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting } from "widgets.slint";
+export { Th, Row, Item, Card }
+
+export component Main inherits Window {
+    in property <bool> o-start;
+    in property <bool> o-top;
+    in property <bool> o-tray;
+    in property <bool> o-click;
+    in property <bool> o-mini;
+    in property <bool> o-auto;
+    callback option(string);
+    in-out property <int> settings: -1; // -1: настройки закрыты
+    always-on-top: o-top || (compact && o-mini);
+    title: "Nocturne";
+    icon: @image-url("../src/icon.png");
+    preferred-width: 1200px; preferred-height: 720px;
+    min-width: compact ? 740px : 900px;
+    min-height: compact ? 96px : 480px;
+    background: Th.bg;
+    forward-focus: keys;
+    in property <string> track: "Файл не выбран";
+    in property <string> artist;
+    in property <image> cover;
+    in property <string> time;
+    in property <float> progress;
+    in property <float> volume;
+    in property <bool> playing;
+    in property <bool> starred;
+    in property <bool> shuffle;
+    in property <int> repeat;
+    in property <string> source;
+    in property <string> view-key;
+    in property <bool> in-lib;
+    in property <string> view-title;
+    in property <[Row]> rows;
+    in property <[Row]> queue;
+    in property <[Card]> mixes;
+    in property <[Card]> again;
+    in property <[Card]> stale;
+    in property <[Card]> lists;
+    callback play-key(string); callback pin(string); callback pin-row(int, bool);
+    in property <[Item]> folders;
+    in property <[Item]> playlists;
+    in property <int> current;
+    in property <int> current-row;
+    in property <bool> compact;
+    property <bool> queue-open: true;
+    property <bool> confirm;
+    property <bool> light: Th.light;
+    callback open(); callback prev(); callback toggle(); callback next(); callback seek(float);
+    callback set-volume(float); callback nudge(int); callback pick(int);
+    callback open-view(string); callback play-item(int); 
+    callback search(string); callback toggle-shuffle(); callback cycle-repeat();
+    callback lib(string, string);
+    in property <int> eq;
+    in property <bool> rg;
+    in property <int> fade;
+    callback sound(string, int);
+    in-out property <string> edit-title;
+    in-out property <string> edit-artist;
+    in-out property <string> edit-album;
+    in property <string> edit-status;
+    callback save-tags(); callback look-changed(); callback toggle-compact();
+    changed view-key => { confirm = false; }
+    init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
+    changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
+    keys := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            if e.text == Key.Escape { settings = -1; return accept; }
+            if e.text == " " { toggle(); return accept; }
+            if e.text == Key.LeftArrow { nudge(-5); return accept; }
+            if e.text == Key.RightArrow { nudge(5); return accept; }
+            if e.text == Key.UpArrow { set-volume(volume + 0.05); return accept; }
+            if e.text == Key.DownArrow { set-volume(volume - 0.05); return accept; }
+            reject
+        }
+    }
+    VerticalLayout {
+        if !compact: HorizontalLayout {
+            vertical-stretch: 1;
+            Flickable {
+                width: 200px;
+                VerticalLayout { padding: 10px; spacing: 4px; alignment: start;
+                Text { text: "Nocturne"; color: Th.text; font-size: 22px; font-weight: 700; height: 40px; }
+                Line { text: "Главная"; active: view-key == "home"; clicked => { open-view("home"); } }
+                Line { text: "Библиотека"; active: in-lib; clicked => { open-view("all"); } }
+                Text { text: "ПЛЕЙЛИСТЫ"; color: Th.dim; font-size: 11px; height: 28px; vertical-alignment: bottom; }
+                for p in playlists: ContextMenuArea {
+                    height: 32px;
+                    Menu { MenuItem { title: "Закрепить / открепить"; activated => { root.pin("p:" + p.key); } } }
+                    Line { text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
+                }
+                Line { text: "Открыть файл…"; clicked => { open(); } }
+                Line { text: "Теги трека"; active: view-key == "tags"; clicked => { open-view("tags"); } }
+                                    Line { text: "Настройки"; active: settings >= 0; clicked => { settings = 0; } }
+            } }
+            VerticalLayout {
+                padding: 14px; spacing: 10px; horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: view-title; color: Th.text; font-size: 24px; font-weight: 700; horizontal-stretch: 1; overflow: elide; }
+                    if view-key.character-count > 4 && view-key != "history": Btn {
+                        text: confirm ? "Точно убрать?" : "Убрать";
+                        clicked => { if confirm { lib("remove", view-key); } confirm = !confirm; }
+                    }
+                }
+                if in-lib: Flickable {
+                    height: 34px;
+                    content-width: max(self.width, sections.preferred-width);
+                    sections := HorizontalLayout { spacing: 6px; alignment: start;
+                        for t in [{ name: "Все треки", key: "all" }, { name: "Избранное", key: "fav" }, { name: "История", key: "history" },
+                                  { name: "Часто слушаю", key: "top" }, { name: "Давно не слушал", key: "old" }, { name: "Новое", key: "new" }]:
+                            Btn { text: t.name; main: view-key == t.key; clicked => { open-view(t.key); } }
+                    }
+                }
+                if in-lib: Flickable {
+                    height: 34px;
+                    content-width: max(self.width, dirs.preferred-width);
+                    dirs := HorizontalLayout { spacing: 6px; alignment: start;
+                        for f in folders: Btn { text: f.name; main: view-key == f.key; clicked => { open-view(f.key); } }
+                        Btn { text: "+ Папка"; clicked => { lib("add-folder", ""); } }
+                    }
+                }
+                if view-key == "tags": VerticalLayout {
+                    spacing: 8px; alignment: start;
+                    Text { text: "Название"; color: Th.dim; }
+                    LineEdit { text <=> root.edit-title; }
+                    Text { text: "Исполнитель"; color: Th.dim; }
+                    LineEdit { text <=> root.edit-artist; }
+                    Text { text: "Альбом"; color: Th.dim; }
+                    LineEdit { text <=> root.edit-album; }
+                    HorizontalLayout { alignment: start; Btn { text: "Сохранить в файл"; main: true; clicked => { save-tags(); } } }
+                    Text { text: edit-status; color: Th.dim; wrap: word-wrap; }
+                }
+                if view-key == "home": Flickable {
+                    VerticalLayout { spacing: 16px; alignment: start;
+                        Shelf { title: "Миксы для вас"; cards: mixes; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
+                        Shelf { title: "Послушать снова"; cards: again; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
+                        Shelf { title: "Давно не слушали"; cards: stale; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
+                        Shelf { title: "Плейлисты"; cards: lists; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
+                    }
+                }
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags": ListView {
+                    for item in rows: ContextMenuArea {
+                        height: 32px;
+                        Menu {
+                            MenuItem { title: "Закрепить трек"; activated => { pin-row(item.id, false); } }
+                            MenuItem { title: "Закрепить альбом"; activated => { pin-row(item.id, true); } }
+                        }
+                        Line { text: item.name; clicked => { keys.focus(); play-item(item.id); } }
+                    }
+                }
+            }
+            Rectangle {
+                width: queue-open ? 290px : 0px;
+                visible: queue-open;
+                clip: true;
+                VerticalLayout {
+                    padding: 10px; spacing: 8px;
+                    Text { text: "Далее"; color: Th.text; font-size: 18px; font-weight: 700; }
+                    Text { text: source; color: Th.dim; font-size: 11px; }
+                    list := ListView {
+                        property <int> cur: root.current-row;
+                        function scroll() { self.content-y = min(0px, max(self.visible-height - self.content-height, self.visible-height / 2 - self.cur * 32px)); }
+                        changed cur => { self.scroll(); }
+                        changed visible-height => { self.scroll(); }
+                        for item in queue: Line { text: item.name; active: item.id == current; clicked => { keys.focus(); pick(item.id); } }
+                    }
+                    name := LineEdit { placeholder-text: "Название плейлиста"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Btn { text: "Сохранить очередь"; clicked => { lib("save", name.text); } }
+                        Btn { text: "+ трек"; clicked => { lib("append", name.text); } }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 96px; background: Th.surface;
+            HorizontalLayout {
+                padding: 14px; spacing: 12px;
+                Rectangle { width: 68px; height: 68px; border-radius: 8px; clip: true; background: Th.selected;
+                    Image { width: 100%; height: 100%; source: cover; image-fit: ImageFit.cover; } }
+                VerticalLayout {
+                    width: compact ? 150px : 230px; alignment: center; spacing: 4px;
+                    Text { text: track; color: Th.text; overflow: elide; }
+                    Text { text: artist; color: Th.dim; overflow: elide; }
+                }
+                VerticalLayout { alignment: center; Text { text: starred ? "♥" : "♡"; font-size: 22px; color: starred ? Th.accent : Th.dim; TouchArea { clicked => { lib("star", ""); } } } }
+                VerticalLayout {
+                    horizontal-stretch: 1; alignment: center;
+                    HorizontalLayout {
+                        alignment: center; spacing: 6px;
+                        Btn { background: self.main ? Th.accent : Th.selected; text: "Перемешать"; main: shuffle; clicked => { toggle-shuffle(); } }
+                        Icon { shape: "M 0 0 H 3 V 14 H 0 Z M 14 0 V 14 L 4 7 Z"; clicked => { prev(); } }
+                        Icon { background: Th.accent; ink: Th.on-accent; shape: playing ? "M 1 0 H 5 V 14 H 1 Z M 9 0 H 13 V 14 H 9 Z" : "M 2 0 L 14 7 L 2 14 Z"; clicked => { toggle(); } }
+                        Icon { shape: "M 0 0 L 10 7 L 0 14 Z M 11 0 H 14 V 14 H 11 Z"; clicked => { next(); } }
+                        Btn { background: self.main ? Th.accent : Th.selected; text: repeat == 0 ? "Повтор" : repeat == 1 ? "Повтор: все" : "Повтор: 1"; main: repeat != 0; clicked => { cycle-repeat(); } }
+                    }
+                    Slide { value: progress; set(v) => { seek(v); } }
+                    Text { text: time; color: Th.dim; font-size: 11px; horizontal-alignment: center; }
+                }
+                if !compact: VerticalLayout { width: 110px; alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
+                if !compact: VerticalLayout { alignment: center; Btn { background: self.main ? Th.accent : Th.selected; text: "Очередь"; main: queue-open; clicked => { queue-open = !queue-open; } } }
+                VerticalLayout { alignment: center; Btn { background: self.main ? Th.accent : Th.selected; text: compact ? "Развернуть" : "Мини"; clicked => { toggle-compact(); } } }
+            }
+        }
+    }
+    if settings >= 0 && !compact: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { settings = -1; } }
+        Rectangle {
+            width: min(860px, parent.width - 60px); height: parent.height - 60px;
+            border-radius: 14px; background: Th.bg; border-width: 1px; border-color: Th.selected; clip: true;
+            TouchArea { }
+            HorizontalLayout {
+                VerticalLayout { width: 190px; padding: 10px; spacing: 4px; alignment: start;
+                    Text { text: "Настройки"; color: Th.text; font-size: 18px; font-weight: 700; height: 36px; }
+                    for label[i] in ["Общие", "Темы", "Мини-плеер", "Звук", "Клавиши", "О приложении"]:
+                        Line { text: label; active: settings == i; clicked => { settings = i; } }
+                }
+                VerticalLayout { padding: 18px; spacing: 10px; horizontal-stretch: 1;
+                    HorizontalLayout { alignment: end; Icon { background: Th.surface; shape: "M 1 0 L 7 6 L 13 0 L 14 1 L 8 7 L 14 13 L 13 14 L 7 8 L 1 14 L 0 13 L 6 7 L 0 1 Z"; clicked => { settings = -1; keys.focus(); } } }
+                    if settings == 0: VerticalLayout { spacing: 8px; alignment: start;
+                        Setting { title: "Открывать все треки при запуске"; info: "Иначе открывается главная"; on: o-start; clicked => { option("start"); } }
+                        Setting { title: "Поверх всех окон"; info: "Окно не перекрывается другими"; on: o-top; clicked => { option("top"); } }
+                        Setting { title: "Сворачивать в трей"; info: "Кнопка закрытия скрывает окно, музыка играет"; on: o-tray; clicked => { option("tray"); } }
+                        Setting { title: "Щелчок по значку: пауза"; info: "Иначе щелчок открывает окно"; on: o-click; clicked => { option("click"); } }
+                        Setting { title: "Запускать вместе с Windows"; info: "Сразу в трее, без окна"; on: o-auto; clicked => { option("auto"); } }
+                    }
+                    if settings == 1: VerticalLayout { spacing: 12px; alignment: start;
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for label[i] in ["Nocturne", "Чёрная", "Светлая"]: Btn { text: label; main: Th.mode == i; clicked => { Th.mode = i; look-changed(); } } }
+                        HorizontalLayout { spacing: 4px; alignment: start;
+                            for c[i] in Th.colors: Rectangle {
+                                width: 22px; height: 22px; border-radius: 11px; background: c;
+                                border-width: Th.pick == i ? 3px : 1px; border-color: Th.text;
+                                TouchArea { clicked => { Th.pick = i; look-changed(); } } } }
+                    }
+                    if settings == 2: VerticalLayout { spacing: 8px; alignment: start;
+                        Setting { title: "Мини-плеер поверх окон"; info: "Действует только в мини-режиме"; on: o-mini; clicked => { option("mini"); } }
+                    }
+                    if settings == 3: VerticalLayout { spacing: 10px; alignment: start;
+                        Text { text: "Эквалайзер"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for label[i] in ["Выкл", "Бас", "Вокал", "Рок", "Верха"]: Btn { text: label; main: eq == i; clicked => { sound("eq", i); } } }
+                        Text { text: "Кроссфейд"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for v in [0, 3, 6, 10]: Btn { text: v == 0 ? "Выкл" : v + " с"; main: fade == v; clicked => { sound("fade", v); } } }
+                        Setting { title: "ReplayGain"; info: "Выравнивать громкость по тегам трека"; on: rg; clicked => { sound("rg", rg ? 0 : 1); } }
+                    }
+                    if settings == 4: VerticalLayout { spacing: 8px; alignment: start;
+                        for line in ["Пробел: играть или пауза", "← →: перемотка на 5 секунд", "↑ ↓: громкость", "Esc: закрыть настройки", "Медиаклавиши работают и из трея"]:
+                            Text { text: line; color: Th.text; }
+                    }
+                    if settings == 5: VerticalLayout { spacing: 8px; alignment: start;
+                        Text { text: "Nocturne для Windows"; color: Th.text; font-size: 18px; }
+                        Text { text: "Лёгкий музыкальный плеер на Rust и Slint"; color: Th.dim; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("../src/icon.png");
+    tooltip: "Nocturne";
+    callback show(); callback toggle(); callback next(); callback register(); callback quit(); callback tapped();
+    in property <bool> autostart;
+    callback toggle-autostart();
+    clicked => { tapped(); }
+    Menu {
+        MenuItem { title: "Открыть окно"; activated => { show(); } }
+        MenuItem { title: "Играть / пауза"; activated => { toggle(); } }
+        MenuItem { title: "Следующий трек"; activated => { next(); } }
+        MenuItem { title: "Сделать плеером по умолчанию"; activated => { register(); } }
+        MenuItem { title: "Выход"; activated => { quit(); } }
+    }
+}

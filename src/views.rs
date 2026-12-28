@@ -1,0 +1,325 @@
+//! Экраны окна и действия пользователя.
+use crate::*;
+
+pub(crate) fn source_title(key: &str) -> String {
+    match key {
+        "" => String::new(),
+        "home" => "Главная".into(),
+        "look" => "Оформление".into(),
+        "sound" => "Звук".into(),
+        "tags" => "Теги трека".into(),
+        "top" => "Часто слушаю".into(),
+        "old" => "Давно не слушал".into(),
+        "new" => "Новое".into(),
+        "all" => "Все треки".into(),
+        "fav" => "Избранное".into(),
+        "history" => "История".into(),
+        k => Path::new(k.trim_start_matches("dir:")).file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+    }
+}
+
+pub(crate) fn stem(p: &Path) -> slint::SharedString {
+    p.file_stem().unwrap_or_default().to_string_lossy().as_ref().into()
+}
+
+pub(crate) fn model<T: Clone + 'static>(v: Vec<T>) -> slint::ModelRc<T> {
+    Rc::new(VecModel::from(v)).into()
+}
+
+pub(crate) fn show_sidebar(w: &Main) {
+    w.set_folders(model(library::list("folders.txt").iter()
+        .map(|d| Item { name: stem(d), key: format!("dir:{}", d.display()).into() }).collect()));
+    w.set_playlists(model(library::playlists().into_iter()
+        .filter_map(|n| Some(Item { key: library::playlist_file(&n)?.into(), name: n.into() })).collect()));
+}
+
+pub(crate) fn fill_view(s: &State) {
+    let Some(w) = &s.window else { return };
+    let stats = if s.view == "top" { library::stats() } else { Default::default() };
+    w.set_rows(model(s.view_items.iter().enumerate()
+        .map(|(id, p)| {
+            let name = match (s.view == "top").then(|| stats.get(p)).flatten() {
+                Some(v) => format!("{}  ·  {}×", stem(p), v.0).into(),
+                None => stem(p),
+            };
+            Row { name, id: id as i32 }
+        })
+        .filter(|r| r.name.to_lowercase().contains(&s.query))
+        .collect()));
+}
+
+/// Только показывает список: очередь и воспроизведение не меняются.
+pub(crate) fn open_view(key: String) {
+    with(|s| {
+        s.view = key;
+        let home = s.view == "home";
+        if s.view == "tags" {
+            s.edit_path = s.files.get(s.index).cloned();
+            if let (Some(w), Some(p)) = (&s.window, &s.edit_path) {
+                let [title, artist, album] = tags::fields(p);
+                w.set_edit_title(title.into());
+                w.set_edit_artist(artist.into());
+                w.set_edit_album(album.into());
+                w.set_edit_status(p.display().to_string().into());
+            }
+        }
+        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags") { Vec::new() } else { library::tracks(&s.view) };
+        fill_view(s);
+        if s.window.is_none() { return; }
+        if home { show_home(s); }
+        let Some(w) = &s.window else { return };
+        w.set_view_title(source_title(&s.view).into());
+        w.set_view_key(s.view.as_str().into());
+        w.set_in_lib(matches!(s.view.as_str(), "all" | "fav" | "history" | "top" | "old" | "new") || s.view.starts_with("dir:"));
+    });
+}
+
+/// Щелчок по треку: показанный список становится очередью.
+pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
+    let (kind, rest) = key.split_once(':')?;
+    let badge = match kind {
+        "m" => match rest.parse::<usize>() { Ok(0) => "Супермикс".into(), Ok(i) => format!("Мой микс {i:02}"), Err(_) => String::new() },
+        _ => String::new(),
+    };
+    let (name, sub, first) = match kind {
+        "m" => { let m = favs_mix.get(rest.parse::<usize>().ok()?)?; (m.name.clone(), m.artists.clone(), m.cover.clone()) }
+        _ => {
+            let first = home::tracks(&key).first()?.clone();
+            match kind {
+                "p" => (source_title(rest), "Плейлист".into(), first),
+                "a" => (rest.split_once('|')?.1.into(), "Альбом".into(), first),
+                _ => (stem(&first).into(), "Трек".into(), first),
+            }
+        }
+    };
+    let sub = if home::pins().contains(&key) { format!("Закреплено · {sub}") } else { sub };
+    Some(Card { name: name.into(), sub: sub.into(), cover: tags::cover(&first), key: key.into(), badge: badge.into() })
+}
+
+pub(crate) fn show_home(s: &mut State) {
+    if s.mixes.is_empty() { s.mixes = home::mixes(&s.favs); }
+    if s.stale.is_empty() {
+        s.stale = library::tracks("old");
+        s.stale.truncate(10);
+    }
+    let Some(w) = &s.window else { return };
+    let cards = |keys: Vec<String>| model(keys.into_iter().filter_map(|k| card(k, &s.mixes)).collect());
+    w.set_mixes(cards((0..s.mixes.len()).map(|i| format!("m:{i}")).collect()));
+    w.set_again(cards(home::again()));
+    w.set_stale(cards(s.stale.iter().map(|p| format!("t:{}", p.display())).collect()));
+    w.set_lists(cards(library::playlists().iter().filter_map(|n| Some(format!("p:{}", library::playlist_file(n)?))).collect()));
+}
+
+/// Запуск карточки с главной.
+pub(crate) fn play_key(key: String) {
+    with(|s| {
+        let (items, index) = if let Some(i) = key.strip_prefix("m:").and_then(|i| i.parse::<usize>().ok()) {
+            (s.mixes.get(i).map_or_else(Vec::new, |m| m.tracks.clone()), 0)
+        } else if let Some(path) = key.strip_prefix("t:") {
+            // трек играет внутри истории, чтобы после него было что слушать
+            let path = PathBuf::from(path);
+            let mut h = library::tracks("history");
+            h.retain(|p| *p != path);
+            h.insert(0, path);
+            (h, 0)
+        } else {
+            (home::tracks(&key), 0)
+        };
+        if items.is_empty() { return; }
+        if key.starts_with("p:") || key.starts_with("a:") { home::touch(key.clone()); }
+        s.source = key.strip_prefix("p:").unwrap_or_default().into();
+        s.files = items;
+        s.index = index;
+        s.resume = None;
+        reorder(s);
+        if let Some(w) = &s.window { fill_queue(s, w); }
+    });
+    start();
+}
+
+pub(crate) fn pin(key: String) {
+    home::toggle_pin(&key);
+    with(|s| if s.view == "home" { show_home(s) });
+}
+
+pub(crate) fn pin_row(id: i32, album: bool) {
+    let Some(path) = with(|s| s.view_items.get(id as usize).cloned()) else { return };
+    let key = if album { home::album_key(&path) } else { Some(format!("t:{}", path.display())) };
+    if let Some(k) = key { if !home::pins().contains(&k) { pin(k); } }
+}
+
+pub(crate) fn play_from(index: i32) {
+    with(|s| {
+        let items = s.view_items.clone();
+        if index < 0 || index as usize >= items.len() { return; }
+        if s.view.starts_with("playlists/") { home::touch(format!("p:{}", s.view)); }
+        s.source = s.view.clone();
+        s.files = items;
+        s.index = index as usize;
+        s.resume = None;
+        reorder(s);
+        if let Some(w) = &s.window { fill_queue(s, w); }
+    });
+    start();
+}
+
+pub(crate) fn option(key: &str) {
+    with(|s| {
+        match key {
+            "start" => s.opt.start ^= true,
+            "top" => s.opt.top ^= true,
+            "tray" => s.opt.tray ^= true,
+            "click" => s.opt.click ^= true,
+            "mini" => s.opt.mini ^= true,
+            _ => system::set_autostart(!system::autostart()),
+        }
+        system::save_options(s.opt);
+    });
+    update();
+}
+
+pub(crate) fn save_tags() {
+    with(|s| {
+        let (Some(w), Some(p)) = (&s.window, &s.edit_path) else { return };
+        let values = [w.get_edit_title(), w.get_edit_artist(), w.get_edit_album()].map(|v| v.to_string());
+        match tags::write(p, values) {
+            Ok(()) => w.set_edit_status("Сохранено".into()),
+            Err(e) => w.set_edit_status(format!("Не сохранено: {e}").into()),
+        }
+        if s.files.get(s.index) == Some(p) { s.info = tags::read(p); }
+    });
+    update();
+}
+
+pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
+    let playlist = library::playlist_file(&arg);
+    match action.as_str() {
+        "star" => with(|s| {
+            let Some(p) = s.files.get(s.index) else { return };
+            match s.favs.iter().position(|f| f == p) {
+                Some(i) => { s.favs.remove(i); }
+                None => s.favs.push(p.clone()),
+            }
+            library::save("favorites.txt", &s.favs);
+        }),
+        "add-folder" => {
+            let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
+            let mut folders = library::list("folders.txt");
+            if !folders.contains(&dir) { folders.push(dir.clone()); }
+            library::save("folders.txt", &folders);
+            open_view(format!("dir:{}", dir.display()));
+        }
+        "remove" => {
+            if let Some(dir) = arg.strip_prefix("dir:") {
+                let mut folders = library::list("folders.txt");
+                folders.retain(|d| d != Path::new(dir));
+                library::save("folders.txt", &folders);
+            } else if let Some(path) = system::file(&arg) {
+                let _ = std::fs::remove_file(path);
+            }
+            open_view("home".into());
+        }
+        "save" => if let Some(f) = playlist { with(|s| library::save(&f, &s.files)); },
+        "append" => if let Some(f) = playlist {
+            with(|s| {
+                let Some(p) = s.files.get(s.index) else { return };
+                let mut items = library::list(&f);
+                if !items.contains(p) { items.push(p.clone()); }
+                library::save(&f, &items);
+            });
+        },
+        _ => {}
+    }
+    with(|s| if let Some(w) = &s.window { show_sidebar(w); });
+    update();
+}
+
+pub(crate) fn save_look() {
+    with(|s| {
+        let Some(w) = &s.window else { return };
+        let th = w.global::<Th>();
+        system::save_look(th.get_mode(), th.get_pick(), s.compact);
+    });
+}
+
+pub(crate) fn set_size(w: &Main, width: f32, height: f32) {
+    let win = w.window();
+    win.set_maximized(false);
+    win.set_size(slint::LogicalSize::new(width, height));
+}
+
+pub(crate) fn toggle_compact() {
+    with(|s| {
+        s.compact = !s.compact;
+        let Some(w) = &s.window else { return };
+        w.set_compact(s.compact);
+        let (width, height) = if s.compact { (760.0, 96.0) } else { (1200.0, 720.0) };
+        // размер меняем после пересчёта ограничений окна
+        Timer::single_shot(Duration::from_millis(50), move || with(|s| if let Some(w) = &s.window { set_size(w, width, height) }));
+    });
+    save_look();
+}
+
+pub(crate) fn search(query: slint::SharedString) {
+    with(|s| {
+        s.query = query.to_lowercase();
+        fill_view(s);
+    });
+}
+
+/// Обновляет окно и включает таймер только на время воспроизведения.
+pub(crate) fn update() {
+    let playing = with(|s| is_playing(s));
+    TICK.with(|t| {
+        if !playing {
+            t.stop();
+        } else if !t.running() {
+            t.start(TimerMode::Repeated, Duration::from_millis(500), tick);
+        }
+    });
+    with(|s| {
+        if !playing { save_session(s); }
+        let loaded = !s.info.title.is_empty();
+        let full = if s.info.artist.is_empty() { s.info.title.clone() } else { format!("{} — {}", s.info.artist, s.info.title) };
+        media::publish(loaded.then_some(full.as_str()), playing);
+        let name = loaded.then(|| s.info.title.clone());
+        w_refresh(s, name, playing);
+    });
+}
+
+pub(crate) fn w_refresh(s: &State, name: Option<String>, playing: bool) {
+        let Some(w) = &s.window else { return };
+        w.set_artist(s.info.artist.as_str().into());
+        w.set_volume(s.volume);
+        let pos = position(s);
+        w.set_current(s.index as i32);
+        w.set_current_row(w.get_queue().iter().position(|r| r.id == s.index as i32).map_or(0, |i| i as i32));
+        w.set_o_start(s.opt.start);
+        w.set_o_top(s.opt.top);
+        w.set_o_tray(s.opt.tray);
+        w.set_o_click(s.opt.click);
+        w.set_o_mini(s.opt.mini);
+        w.set_o_auto(system::autostart());
+        w.set_shuffle(s.shuffle);
+        w.set_eq(s.sound.eq);
+        w.set_rg(s.sound.rg);
+        w.set_fade(s.sound.fade);
+        w.set_starred(s.files.get(s.index).is_some_and(|p| s.favs.contains(p)));
+        w.set_source(source_title(&s.source).into());
+        w.set_repeat(s.repeat as i32);
+        let mmss = |d: Duration| format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60);
+        w.set_track(s.error.clone().or(name).unwrap_or_else(|| "Файл не выбран".into()).into());
+        w.set_time(format!("{} / {}", mmss(pos), mmss(s.total)).into());
+        w.set_progress(if s.total.is_zero() { 0.0 } else { (pos.as_secs_f32() / s.total.as_secs_f32()).min(1.0) });
+        w.set_playing(playing);
+}
+
+pub(crate) fn fill_queue(s: &State, w: &Main) {
+    let rows: Vec<Row> = s.files.iter().enumerate()
+        .filter_map(|(id, p)| {
+            let name = p.file_stem().unwrap_or_default().to_string_lossy();
+            Some(Row { name: name.as_ref().into(), id: id as i32 })
+        })
+        .collect();
+    w.set_queue(Rc::new(VecModel::from(rows)).into());
+}

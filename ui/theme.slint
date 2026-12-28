@@ -1,0 +1,15 @@
+export global Th {
+    in-out property <int> mode; // 0 Nocturne, 1 чёрная, 2 светлая
+    in-out property <int> pick;
+    // палитра акцентов Android-версии, первым идёт исходный цвет
+    out property <[color]> colors: [#8f70ff, #b69aff, #6fb6ff, #4fe3b0, #b6f05a, #ffd27a, #ff7a6b, #ff6fae, #ffffff, #2dd4bf, #4f8cff, #7c83ff, #ff9f43, #ff5c5c, #e04fd6, #ffb199, #8fa3b8];
+    out property <bool> light: mode == 2;
+    out property <color> accent: light ? colors[pick].darker(0.5) : colors[pick];
+    out property <color> on-accent: light ? #ffffff : #14111f;
+    out property <color> bg: mode == 0 ? #14111f : mode == 1 ? #000000 : #f5f3fb;
+    out property <color> surface: mode == 0 ? #241f37 : mode == 1 ? #16141a : #e6e2f2;
+    out property <color> selected: mode == 0 ? #393157 : mode == 1 ? #2b2733 : #d3cbef;
+    out property <color> text: light ? #1c1830 : #f1eefc;
+    out property <color> dim: light ? #5d5678 : #a9a2c4;
+}
+
