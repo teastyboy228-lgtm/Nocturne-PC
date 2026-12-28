@@ -121,3 +121,19 @@ pub fn load_look() -> (i32, i32, bool) {
 pub fn save_look(mode: i32, pick: i32, compact: bool) {
     write("look.txt", format!("{mode} {pick} {}", compact as i32));
 }
+
+#[derive(Clone, Copy, Default)]
+pub struct Options { pub start: bool, pub top: bool, pub tray: bool, pub click: bool, pub mini: bool }
+
+pub fn load_options() -> Options {
+    // по умолчанию включён только трей
+    let t = read("options.txt").unwrap_or_else(|| "0 0 1 0 0".into());
+    let v: Vec<bool> = t.split_whitespace().map(|x| x == "1").collect();
+    let get = |i: usize| v.get(i).copied().unwrap_or(false);
+    Options { start: get(0), top: get(1), tray: get(2), click: get(3), mini: get(4) }
+}
+
+pub fn save_options(o: Options) {
+    let v = [o.start, o.top, o.tray, o.click, o.mini].map(|b| if b { "1" } else { "0" });
+    write("options.txt", v.join(" "));
+}
