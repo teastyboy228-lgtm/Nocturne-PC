@@ -8,6 +8,7 @@ pub(crate) fn source_title(key: &str) -> String {
         "look" => "Оформление".into(),
         "sound" => "Звук".into(),
         "tags" => "Теги трека".into(),
+        "lyr" => "Текст песни".into(),
         "top" => "Часто слушаю".into(),
         "old" => "Давно не слушал".into(),
         "new" => "Новое".into(),
@@ -63,8 +64,9 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr") { Vec::new() } else { library::tracks(&s.view) };
         fill_view(s);
+        s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
         if home { show_home(s); }
         let Some(w) = &s.window else { return };
@@ -253,7 +255,7 @@ pub(crate) fn toggle_compact() {
         s.compact = !s.compact;
         let Some(w) = &s.window else { return };
         w.set_compact(s.compact);
-        let (width, height) = if s.compact { (760.0, 96.0) } else { (1200.0, 720.0) };
+        let (width, height) = if s.compact { (660.0, 96.0) } else { (1200.0, 720.0) };
         // размер меняем после пересчёта ограничений окна
         Timer::single_shot(Duration::from_millis(50), move || with(|s| if let Some(w) = &s.window { set_size(w, width, height) }));
     });
@@ -287,11 +289,22 @@ pub(crate) fn update() {
     });
 }
 
-pub(crate) fn w_refresh(s: &State, name: Option<String>, playing: bool) {
-        let Some(w) = &s.window else { return };
+pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
+        let Some(w) = s.window.as_ref().map(|w| w.clone_strong()) else { return };
         w.set_artist(s.info.artist.as_str().into());
         w.set_volume(s.volume);
         let pos = position(s);
+        if s.view == "lyr" {
+            let path = s.files.get(s.index).cloned();
+            if s.lyrics_of != path {
+                s.lyrics = path.as_deref().map_or_else(Vec::new, lyrics::load);
+                s.lyrics_of = path;
+                w.set_lyrics(model(s.lyrics.iter().map(|l| l.text.as_str().into()).collect::<Vec<slint::SharedString>>()));
+            }
+            let now = pos.as_secs_f32() + 0.3;
+            let line = s.lyrics.iter().rposition(|l| l.at.is_some_and(|t| t <= now));
+            w.set_lyric_line(line.map_or(-1, |i| i as i32));
+        }
         w.set_current(s.index as i32);
         w.set_current_row(w.get_queue().iter().position(|r| r.id == s.index as i32).map_or(0, |i| i as i32));
         w.set_o_start(s.opt.start);
@@ -322,4 +335,13 @@ pub(crate) fn fill_queue(s: &State, w: &Main) {
         })
         .collect();
     w.set_queue(Rc::new(VecModel::from(rows)).into());
+}
+
+/// Щелчок по строке синхронизированного текста перематывает к ней.
+pub(crate) fn lyric_click(i: i32) {
+    let x = with(|s| {
+        let at = s.lyrics.get(i as usize)?.at?;
+        (!s.total.is_zero()).then(|| at / s.total.as_secs_f32())
+    });
+    if let Some(x) = x { seek(x); }
 }

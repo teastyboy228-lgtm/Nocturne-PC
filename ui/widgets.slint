@@ -17,22 +17,26 @@ export component Btn inherits Rectangle {
     area := TouchArea { clicked => { root.clicked(); } }
 }
 export component Line inherits Rectangle {
+    in property <string> icon;
     in property <string> text;
     in property <bool> active;
     callback clicked();
     height: 32px;
     border-radius: 8px;
     background: active ? Th.selected : a.has-hover ? Th.surface : transparent;
-    Text { x: 10px; width: parent.width - 20px; height: 100%; vertical-alignment: center; overflow: elide; text: root.text; color: root.active ? Th.text : Th.dim; }
+    if icon != "": Path { x: 10px; y: (parent.height - self.height) / 2; width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: icon; fill: active ? Th.accent : Th.dim; }
+    Text { x: icon == "" ? 10px : 34px; width: parent.width - self.x - 10px; height: 100%; vertical-alignment: center; overflow: elide; text: root.text; color: root.active ? Th.text : Th.dim; }
     a := TouchArea { clicked => { root.clicked(); } }
 }
 export component Icon inherits Rectangle {
     in property <string> shape;
-    in property <color> ink: Th.text;
+    in property <bool> on;
+    in property <color> ink: on ? Th.on-accent : Th.text;
     callback clicked();
     width: 36px; height: 36px; border-radius: 18px;
+    background: on ? Th.accent : area.has-hover ? Th.selected : transparent;
     Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: shape; fill: ink; }
-    TouchArea { clicked => { root.clicked(); } }
+    area := TouchArea { clicked => { root.clicked(); } }
 }
 export component Slide inherits Rectangle {
     in property <float> value;

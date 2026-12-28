@@ -3,6 +3,7 @@
 mod fx;
 mod home;
 mod library;
+mod lyrics;
 mod media;
 mod playback;
 mod views;
@@ -45,6 +46,8 @@ struct State {
     stale: Vec<PathBuf>, // «давно не слушали»: один раз за запуск
     last_album: Option<String>,
     counted: Option<PathBuf>,    // уже учтён в статистике
+    lyrics: Vec<lyrics::Line>,
+    lyrics_of: Option<PathBuf>,  // для какого файла загружен текст
     edit_path: Option<PathBuf>,  // файл, открытый в редакторе тегов
     opt: system::Options,
     sound: fx::Sound,
@@ -86,6 +89,7 @@ fn show() {
         w.on_lib(lib);
         w.on_sound(sound);
         w.on_save_tags(save_tags);
+        w.on_lyric_click(lyric_click);
         w.on_option(|k| option(&k));
         w.on_open_view(|k| open_view(k.to_string()));
         w.on_play_item(play_from);

@@ -16,7 +16,7 @@ export component Main inherits Window {
     title: "Nocturne";
     icon: @image-url("../src/icon.png");
     preferred-width: 1200px; preferred-height: 720px;
-    min-width: compact ? 740px : 900px;
+    min-width: compact ? 640px : 900px;
     min-height: compact ? 96px : 480px;
     background: Th.bg;
     forward-focus: keys;
@@ -62,7 +62,10 @@ export component Main inherits Window {
     in-out property <string> edit-artist;
     in-out property <string> edit-album;
     in property <string> edit-status;
-    callback save-tags(); callback look-changed(); callback toggle-compact();
+    callback save-tags();
+    in property <[string]> lyrics;
+    in property <int> lyric-line; // -1: без синхронизации
+    callback lyric-click(int); callback look-changed(); callback toggle-compact();
     changed view-key => { confirm = false; }
     init => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
     changed light => { Palette.color-scheme = light ? ColorScheme.light : ColorScheme.dark; }
@@ -85,23 +88,23 @@ export component Main inherits Window {
                 width: 200px;
                 VerticalLayout { padding: 10px; spacing: 4px; alignment: start;
                 Text { text: "Nocturne"; color: Th.text; font-size: 22px; font-weight: 700; height: 40px; }
-                Line { text: "Главная"; active: view-key == "home"; clicked => { open-view("home"); } }
-                Line { text: "Библиотека"; active: in-lib; clicked => { open-view("all"); } }
+                Line { icon: "M 0 7 L 7 0 L 14 7 H 12 V 14 H 9 V 9 H 5 V 14 H 2 V 7 Z"; text: "Главная"; active: view-key == "home"; clicked => { open-view("home"); } }
+                Line { icon: "M 0 0 H 3 V 14 H 0 Z M 5 0 H 8 V 14 H 5 Z M 9 1 L 11.5 0 L 14 13 L 11.5 14 Z"; text: "Библиотека"; active: in-lib; clicked => { open-view("all"); } }
                 Text { text: "ПЛЕЙЛИСТЫ"; color: Th.dim; font-size: 11px; height: 28px; vertical-alignment: bottom; }
                 for p in playlists: ContextMenuArea {
                     height: 32px;
                     Menu { MenuItem { title: "Закрепить / открепить"; activated => { root.pin("p:" + p.key); } } }
-                    Line { text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
+                    Line { icon: "M 4 2 L 13 0 V 11 H 9 V 8 H 11 V 3 L 6 4 V 14 H 2 V 11 H 4 Z"; text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
                 }
-                Line { text: "Открыть файл…"; clicked => { open(); } }
-                Line { text: "Теги трека"; active: view-key == "tags"; clicked => { open-view("tags"); } }
-                                    Line { text: "Настройки"; active: settings >= 0; clicked => { settings = 0; } }
+                Line { icon: "M 2 0 H 9 L 12 3 V 14 H 2 Z"; text: "Открыть файл…"; clicked => { open(); } }
+                Line { icon: "M 0 0 H 7 L 14 7 L 7 14 L 0 7 Z"; text: "Теги трека"; active: view-key == "tags"; clicked => { open-view("tags"); } }
+                                    Line { icon: "M 0 2 H 8 V 0 H 10 V 2 H 14 V 4 H 10 V 6 H 8 V 4 H 0 Z M 0 10 H 4 V 8 H 6 V 10 H 14 V 12 H 6 V 14 H 4 V 12 H 0 Z"; text: "Настройки"; active: settings >= 0; clicked => { settings = 0; } }
             } }
             VerticalLayout {
                 padding: 14px; spacing: 10px; horizontal-stretch: 1;
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
+                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -128,6 +131,20 @@ export component Main inherits Window {
                         Btn { text: "+ Папка"; clicked => { lib("add-folder", ""); } }
                     }
                 }
+                if view-key == "lyr" && lyrics.length == 0: Text { text: "Текста нет. Положите рядом с треком файл .lrc с тем же именем или добавьте текст в теги."; color: Th.dim; wrap: word-wrap; vertical-stretch: 1; }
+                if view-key == "lyr" && lyrics.length > 0: ListView {
+                    property <int> cur: root.lyric-line;
+                    function scroll() { if self.cur >= 0 { self.content-y = min(0px, max(self.visible-height - self.content-height, self.visible-height / 2 - self.cur * 34px)); } }
+                    changed cur => { self.scroll(); }
+                    changed visible-height => { self.scroll(); }
+                    for line[i] in lyrics: Rectangle {
+                        height: 34px;
+                        Text { width: 100%; height: 100%; text: line; overflow: elide; vertical-alignment: center;
+                            font-size: i == lyric-line ? 20px : 16px; font-weight: i == lyric-line ? 700 : 400;
+                            color: i == lyric-line ? Th.accent : lyric-line < 0 ? Th.text : Th.dim; }
+                        TouchArea { clicked => { keys.focus(); lyric-click(i); } }
+                    }
+                }
                 if view-key == "tags": VerticalLayout {
                     spacing: 8px; alignment: start;
                     Text { text: "Название"; color: Th.dim; }
@@ -147,7 +164,7 @@ export component Main inherits Window {
                         Shelf { title: "Плейлисты"; cards: lists; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
                     }
                 }
-                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags": ListView {
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr": ListView {
                     for item in rows: ContextMenuArea {
                         height: 32px;
                         Menu {
@@ -198,18 +215,20 @@ export component Main inherits Window {
                     horizontal-stretch: 1; alignment: center;
                     HorizontalLayout {
                         alignment: center; spacing: 6px;
-                        Btn { background: self.main ? Th.accent : Th.selected; text: "Перемешать"; main: shuffle; clicked => { toggle-shuffle(); } }
+                        Icon { shape: "M 0 2 H 3 L 10 10 V 8 L 14 11 L 10 14 V 12 H 9 L 2 4 H 0 Z M 0 10 H 2 L 9 2 H 10 V 0 L 14 3 L 10 6 V 4 L 3 12 H 0 Z"; on: shuffle; clicked => { toggle-shuffle(); } }
                         Icon { shape: "M 0 0 H 3 V 14 H 0 Z M 14 0 V 14 L 4 7 Z"; clicked => { prev(); } }
                         Icon { background: Th.accent; ink: Th.on-accent; shape: playing ? "M 1 0 H 5 V 14 H 1 Z M 9 0 H 13 V 14 H 9 Z" : "M 2 0 L 14 7 L 2 14 Z"; clicked => { toggle(); } }
                         Icon { shape: "M 0 0 L 10 7 L 0 14 Z M 11 0 H 14 V 14 H 11 Z"; clicked => { next(); } }
-                        Btn { background: self.main ? Th.accent : Th.selected; text: repeat == 0 ? "Повтор" : repeat == 1 ? "Повтор: все" : "Повтор: 1"; main: repeat != 0; clicked => { cycle-repeat(); } }
+                        Rectangle { width: 36px; Icon { shape: "M 3 2 H 10 V 0 L 14 3 L 10 6 V 4 H 3 V 7 H 1 V 2 Z M 11 12 H 4 V 14 L 0 11 L 4 8 V 10 H 11 V 7 H 13 V 12 Z"; on: repeat != 0; clicked => { cycle-repeat(); } } if repeat == 2: Text { width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; text: "1"; color: Th.on-accent; font-size: 8px; font-weight: 700; } }
                     }
                     Slide { value: progress; set(v) => { seek(v); } }
                     Text { text: time; color: Th.dim; font-size: 11px; horizontal-alignment: center; }
                 }
-                if !compact: VerticalLayout { width: 110px; alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
-                if !compact: VerticalLayout { alignment: center; Btn { background: self.main ? Th.accent : Th.selected; text: "Очередь"; main: queue-open; clicked => { queue-open = !queue-open; } } }
-                VerticalLayout { alignment: center; Btn { background: self.main ? Th.accent : Th.selected; text: compact ? "Развернуть" : "Мини"; clicked => { toggle-compact(); } } }
+                if !compact: VerticalLayout { alignment: center; Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: "M 0 4 H 3 L 8 0 V 14 L 3 10 H 0 Z M 10 3 L 14 7 L 10 11 L 9 10 L 12 7 L 9 4 Z"; fill: Th.dim; } }
+                    if !compact: VerticalLayout { width: 110px; alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
+                    if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 0 H 14 V 10 H 6 L 2 14 V 10 H 0 Z"; on: view-key == "lyr"; clicked => { open-view(view-key == "lyr" ? "home" : "lyr"); } } }
+                if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 1 H 12 V 3 H 0 Z M 0 5 H 12 V 7 H 0 Z M 0 9 H 7 V 11 H 0 Z M 9 8 L 14 11 L 9 14 Z"; on: queue-open; clicked => { queue-open = !queue-open; } } }
+                VerticalLayout { alignment: center; Icon { shape: compact ? "M 0 0 H 6 V 2 H 2 V 6 H 0 Z M 8 0 H 14 V 6 H 12 V 2 H 8 Z M 14 8 V 14 H 8 V 12 H 12 V 8 Z M 6 14 H 0 V 8 H 2 V 12 H 6 Z" : "M 0 1 H 14 V 13 H 0 Z M 2 3 V 11 H 12 V 3 Z M 7 7 H 11 V 10 H 7 Z"; clicked => { toggle-compact(); } } }
             }
         }
     }
