@@ -1,7 +1,7 @@
 import { ListView, LineEdit, Palette } from "std-widgets.slint";
 import { Th } from "theme.slint";
-import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting } from "widgets.slint";
-export { Th, Row, Item, Card }
+import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting, Next } from "widgets.slint";
+export { Th, Row, Item, Card, Next }
 
 export component Main inherits Window {
     in property <bool> o-start;
@@ -70,6 +70,12 @@ export component Main inherits Window {
     in property <string> lyric-status;
     in property <[string]> stats;
     callback find-lyrics();
+    in property <bool> expanded;
+    in property <int> tab;
+    in property <color> tint: #2a2140;
+    in property <image> big-cover;
+    in property <[Next]> upnext;
+    callback expand(int);
     callback find-tags();
     in property <image> found-cover;
     in property <bool> has-found-cover;
@@ -82,7 +88,7 @@ export component Main inherits Window {
     keys := FocusScope {
         width: 0;
         key-pressed(e) => {
-            if e.text == Key.Escape { settings = -1; return accept; }
+            if e.text == Key.Escape { if settings >= 0 { settings = -1; } else if expanded { expand(-1); } return accept; }
             if e.text == " " { toggle(); return accept; }
             if e.text == Key.LeftArrow { nudge(-5); return accept; }
             if e.text == Key.RightArrow { nudge(5); return accept; }
@@ -142,27 +148,8 @@ export component Main inherits Window {
                         Btn { text: "+ Папка"; clicked => { lib("add-folder", ""); } }
                     }
                 }
-                if view-key == "lyr" && !synced: HorizontalLayout {
-                    spacing: 10px; alignment: start;
-                    Btn { text: "Найти синхронный текст"; clicked => { find-lyrics(); } }
-                    Text { text: lyric-status; color: Th.dim; vertical-alignment: center; }
-                }
                 if view-key == "stat": ListView {
                     for line in stats: Rectangle { height: 28px; Text { width: 100%; height: 100%; text: line; color: Th.text; overflow: elide; vertical-alignment: center; } }
-                }
-                if view-key == "lyr" && lyrics.length == 0: Text { text: "Текста нет. Положите рядом с треком файл .lrc с тем же именем или добавьте текст в теги."; color: Th.dim; wrap: word-wrap; vertical-stretch: 1; }
-                if view-key == "lyr" && lyrics.length > 0: ListView {
-                    property <int> cur: root.lyric-line;
-                    function scroll() { if self.cur >= 0 { self.content-y = min(0px, max(self.visible-height - self.content-height, self.visible-height / 2 - self.cur * 34px)); } }
-                    changed cur => { self.scroll(); }
-                    changed visible-height => { self.scroll(); }
-                    for line[i] in lyrics: Rectangle {
-                        height: 34px;
-                        Text { width: 100%; height: 100%; text: line; overflow: elide; vertical-alignment: center;
-                            font-size: i == lyric-line ? 20px : 16px; font-weight: i == lyric-line ? 700 : 400;
-                            color: i == lyric-line ? Th.accent : lyric-line < 0 ? Th.text : Th.dim; }
-                        TouchArea { clicked => { keys.focus(); lyric-click(i); } }
-                    }
                 }
                 if view-key == "tags": VerticalLayout {
                     spacing: 8px; alignment: start;
@@ -230,7 +217,7 @@ export component Main inherits Window {
             HorizontalLayout {
                 padding: 14px; spacing: 12px;
                 Rectangle { width: 68px; height: 68px; border-radius: 8px; clip: true; background: Th.selected;
-                    Image { width: 100%; height: 100%; source: cover; image-fit: ImageFit.cover; } }
+                    Image { width: 100%; height: 100%; source: cover; image-fit: ImageFit.cover; } TouchArea { mouse-cursor: pointer; clicked => { expand(-1); } } }
                 VerticalLayout {
                     width: compact ? 150px : 230px; alignment: center; spacing: 4px;
                     Text { text: track; color: Th.text; overflow: elide; }
@@ -252,12 +239,65 @@ export component Main inherits Window {
                 }
                 if !compact: VerticalLayout { alignment: center; Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: "M 0 4 H 3 L 8 0 V 14 L 3 10 H 0 Z M 10 3 L 14 7 L 10 11 L 9 10 L 12 7 L 9 4 Z"; fill: Th.dim; } }
                     if !compact: VerticalLayout { width: 110px; alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
-                    if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 0 H 14 V 10 H 6 L 2 14 V 10 H 0 Z"; on: view-key == "lyr"; clicked => { open-view(view-key == "lyr" ? "home" : "lyr"); } } }
-                if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 1 H 12 V 3 H 0 Z M 0 5 H 12 V 7 H 0 Z M 0 9 H 7 V 11 H 0 Z M 9 8 L 14 11 L 9 14 Z"; on: queue-open; clicked => { queue-open = !queue-open; } } }
+                    if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 0 H 14 V 10 H 6 L 2 14 V 10 H 0 Z"; on: expanded && tab == 1; clicked => { expand(1); } } }
+                if !compact: VerticalLayout { alignment: center; Icon { shape: "M 0 1 H 12 V 3 H 0 Z M 0 5 H 12 V 7 H 0 Z M 0 9 H 7 V 11 H 0 Z M 9 8 L 14 11 L 9 14 Z"; on: expanded ? tab == 0 : queue-open; clicked => { if expanded { expand(0); } else { queue-open = !queue-open; } } } }
                 VerticalLayout { alignment: center; Icon { shape: compact ? "M 0 0 H 6 V 2 H 2 V 6 H 0 Z M 8 0 H 14 V 6 H 12 V 2 H 8 Z M 14 8 V 14 H 8 V 12 H 12 V 8 Z M 6 14 H 0 V 8 H 2 V 12 H 6 Z" : "M 0 1 H 14 V 13 H 0 Z M 2 3 V 11 H 12 V 3 Z M 7 7 H 11 V 10 H 7 Z"; clicked => { toggle-compact(); } } }
             }
         }
     }
+    // развёрнутый плеер: всё окно над нижней панелью
+        if expanded && !compact: Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height - 96px;
+            background: @linear-gradient(135deg, tint 0%, tint.darker(1.2) 55%, #0d0b12 100%);
+            TouchArea { }
+            HorizontalLayout {
+                padding: 40px; spacing: 48px;
+                VerticalLayout {
+                    property <length> side: min(root.width * 0.36, root.height - 290px);
+                    width: side; alignment: center; spacing: 10px;
+                    Rectangle { height: parent.side; width: parent.side; border-radius: 14px; clip: true; background: #00000040;
+                        Image { width: 100%; height: 100%; source: big-cover; image-fit: ImageFit.cover; } }
+                    Text { text: track; color: #ffffff; font-size: 26px; font-weight: 700; overflow: elide; }
+                    Text { text: artist; color: #ffffffb0; font-size: 17px; overflow: elide; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1; spacing: 10px;
+                    HorizontalLayout { spacing: 8px; alignment: start;
+                        Btn { text: "Далее"; main: tab == 0; clicked => { expand(0); } }
+                        Btn { text: "Текст"; main: tab == 1; clicked => { expand(1); } }
+                        if tab == 1 && !synced: Btn { text: "Найти синхронный текст"; clicked => { find-lyrics(); } }
+                        Btn { text: "Свернуть"; clicked => { expand(-1); keys.focus(); } }
+                    }
+                    if tab == 1 && lyric-status != "": Text { text: lyric-status; color: #ffffffb0; }
+                    if tab == 0: ListView {
+                        for n in upnext: Rectangle {
+                            height: 60px; border-radius: 8px;
+                            background: n.id == current ? #ffffff20 : row.has-hover ? #ffffff12 : transparent;
+                            Rectangle { x: 8px; y: 8px; width: 44px; height: 44px; border-radius: 6px; clip: true; background: #00000040;
+                                Image { width: 100%; height: 100%; source: n.cover; image-fit: ImageFit.cover; } }
+                            Text { x: 64px; y: 11px; width: parent.width - 130px; text: n.title; color: #ffffff; font-weight: 700; overflow: elide; }
+                            Text { x: 64px; y: 33px; width: parent.width - 130px; text: n.artist; color: #ffffff90; font-size: 11px; overflow: elide; }
+                            Text { x: parent.width - 56px; width: 48px; height: 100%; vertical-alignment: center; horizontal-alignment: right; text: n.time; color: #ffffff90; }
+                            row := TouchArea { clicked => { keys.focus(); pick(n.id); } }
+                        }
+                    }
+                    if tab == 1 && lyrics.length == 0: Text { text: "Текста нет. Положите рядом с треком файл .lrc или нажмите поиск."; color: #ffffffb0; wrap: word-wrap; vertical-stretch: 1; }
+                    if tab == 1 && lyrics.length > 0: ListView {
+                        property <int> cur: root.lyric-line;
+                        function scroll() { if self.cur >= 0 { self.content-y = min(0px, max(self.visible-height - self.content-height, self.visible-height / 3 - self.cur * 76px)); } }
+                        changed cur => { self.scroll(); }
+                        changed visible-height => { self.scroll(); }
+                        for line[i] in lyrics: Rectangle {
+                            height: 76px;
+                            Text { width: 100%; height: 100%; text: line; wrap: word-wrap; overflow: elide; vertical-alignment: center;
+                                font-size: 26px; font-weight: 700;
+                                color: i == lyric-line || lyric-line < 0 ? #ffffff : #ffffff60; }
+                            TouchArea { clicked => { keys.focus(); lyric-click(i); } }
+                        }
+                    }
+                }
+            }
+        }
     if settings >= 0 && !compact: Rectangle {
         background: #000000a0;
         TouchArea { clicked => { settings = -1; } }

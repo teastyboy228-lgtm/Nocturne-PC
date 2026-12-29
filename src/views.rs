@@ -325,7 +325,10 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         w.set_artist(s.info.artist.as_str().into());
         w.set_volume(s.volume);
         let pos = position(s);
-        if s.view == "lyr" {
+        w.set_expanded(s.expanded);
+        w.set_tab(s.tab);
+        if s.expanded { show_expanded(s, &w); }
+        if s.expanded && s.tab == 1 {
             let path = s.files.get(s.index).cloned();
             if s.lyrics_of != path {
                 s.lyrics = path.as_deref().map_or_else(Vec::new, lyrics::load);
@@ -482,4 +485,61 @@ pub(crate) fn find_tags() {
             }
         }));
     });
+}
+
+/// -1 открывает и закрывает, 0 и 1 открывают нужную вкладку.
+pub(crate) fn expand(tab: i32) {
+    with(|s| {
+        if tab < 0 {
+            s.expanded = !s.expanded;
+        } else {
+            s.expanded = true;
+            s.tab = tab;
+        }
+        // при следующем открытии всё строится заново, а память освобождается сразу
+        s.upnext.clear();
+        s.big_of = None;
+        s.lyrics_of = None;
+        if !s.expanded { if let Some(w) = &s.window { w.set_big_cover(Default::default()); w.set_upnext(model(Vec::new())); } }
+    });
+    update();
+}
+
+/// Цвет фона: средний по обложке, насыщенные пиксели весят больше.
+fn tint(image: &slint::Image) -> slint::Color {
+    let Some(pixels) = image.to_rgba8() else { return slint::Color::from_rgb_u8(42, 33, 64) };
+    let (mut sum, mut total) = ([0u64; 3], 0u64);
+    for p in pixels.as_slice().iter().step_by(7) {
+        let w = 1 + (p.r.max(p.g).max(p.b) - p.r.min(p.g).min(p.b)) as u64;
+        for (s, c) in sum.iter_mut().zip([p.r, p.g, p.b]) { *s += c as u64 * w; }
+        total += w;
+    }
+    // приглушаем, чтобы белый текст читался
+    let [r, g, b] = sum.map(|v| (v / total.max(1) * 3 / 4) as u8);
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+fn show_expanded(s: &mut State, w: &Main) {
+    let path = s.files.get(s.index).cloned();
+    if s.big_of != path {
+        let small = path.as_deref().map_or_else(Default::default, cached_cover);
+        w.set_tint(tint(&small));
+        w.set_big_cover(path.as_deref().map_or_else(Default::default, |p| tags::cover_sized(p, 600)));
+        s.big_of = path;
+    }
+    let at = s.order.iter().position(|&i| i == s.index).unwrap_or(0);
+    let ids: Vec<usize> = s.order.iter().skip(at).take(30).copied().collect();
+    if s.tab == 0 && s.upnext != ids {
+        w.set_upnext(model(ids.iter().filter_map(|&id| {
+            let p = s.files.get(id)?;
+            let info = tags::read(p);
+            let secs = tags::seconds(p);
+            Some(Next {
+                title: info.title.into(), artist: info.artist.into(),
+                time: format!("{}:{:02}", secs / 60, secs % 60).into(),
+                cover: cached_cover(p), id: id as i32,
+            })
+        }).collect()));
+        s.upnext = ids;
+    }
 }

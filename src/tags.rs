@@ -16,18 +16,26 @@ pub fn read(path: &Path) -> Info {
 }
 
 /// Обложка декодируется только для открытого окна и сразу уменьшается.
-pub fn cover(path: &Path) -> Image {
+pub fn cover(path: &Path) -> Image { cover_sized(path, 192) }
+
+pub fn cover_sized(path: &Path, size: u32) -> Image {
     let data = lofty::read_from_path(path).ok().and_then(|file| {
         let tag = file.primary_tag().or_else(|| file.first_tag())?;
         Some(tag.pictures().first()?.data().to_vec())
     });
-    data.map_or_else(Image::default, |d| picture(&d))
+    data.map_or_else(Image::default, |d| sized(&d, size))
 }
 
-pub fn picture(data: &[u8]) -> Image {
+pub fn picture(data: &[u8]) -> Image { sized(data, 192) }
+
+fn sized(data: &[u8], size: u32) -> Image {
     let Ok(img) = image::load_from_memory(data) else { return Image::default() };
-    let small = img.thumbnail(192, 192).into_rgba8();
+    let small = img.thumbnail(size, size).into_rgba8();
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(small.as_raw(), small.width(), small.height()))
+}
+
+pub fn seconds(path: &Path) -> u64 {
+    lofty::read_from_path(path).map_or(0, |f| f.properties().duration().as_secs())
 }
 
 /// (название, исполнитель, альбом) для редактора.
