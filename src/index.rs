@@ -136,6 +136,11 @@ pub fn refresh(done: fn(), progress: fn()) {
     });
 }
 
+/// Путь -> (исполнитель, жанр) для правил умных плейлистов.
+pub fn artists_genres() -> HashMap<PathBuf, (String, String)> {
+    cached().into_iter().map(|e| (e.path, (e.artist, e.genre))).collect()
+}
+
 pub fn groups(view: &str) -> Vec<Group> {
     let kind = section(view);
     // ключ сортировки без учёта регистра и ключ, различающий альбомы

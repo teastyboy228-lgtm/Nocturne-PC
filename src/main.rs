@@ -11,6 +11,7 @@ mod online;
 mod playback;
 mod queue;
 mod sleep;
+mod smart;
 mod stretch;
 mod views;
 mod system;
@@ -67,6 +68,7 @@ struct State {
     fading: Option<Player>, // уходящий трек при кроссфейде
     sleep: sleep::Sleep,
     ab: Option<ab::Ab>,
+    smart_old: Option<String>, // какой умный плейлист сейчас в форме
     source: String, // ключ library::tracks, пусто = папка файла
     window: Option<Main>, // None, пока приложение живёт в трее
 }
@@ -119,6 +121,7 @@ fn show() {
         w.on_sleep(sleep::set);
         w.on_set_speed(ab::set_speed);
         w.on_ab(ab::step);
+        w.on_smart(smart::action);
         w.on_group_cover(|key| group_cover(&key));
         w.on_play_group(|key| { open_view(key.to_string()); play_from(0); });
         show_sidebar(&w);

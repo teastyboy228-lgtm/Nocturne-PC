@@ -3,6 +3,8 @@ use crate::*;
 
 pub(crate) fn source_title(key: &str) -> String {
     if let Some(name) = index::title(key) { return name; }
+    if let Some(name) = key.strip_prefix("smart:") { return name.into(); }
+    if key == "smart-edit" { return "Умный плейлист".into(); }
     match key {
         "" => String::new(),
         "home" => "Главная".into(),
@@ -38,16 +40,23 @@ pub(crate) fn show_sidebar(w: &Main) {
         .map(|d| Item { name: stem(d), key: format!("dir:{}", d.display()).into() }).collect()));
     w.set_playlists(model(library::playlists().into_iter()
         .filter_map(|n| Some(Item { key: library::playlist_file(&n)?.into(), name: n.into() })).collect()));
+    w.set_smarts(model(smart::names().into_iter()
+        .map(|n| Item { key: format!("smart:{n}").into(), name: n.into() }).collect()));
 }
 
 pub(crate) fn fill_view(s: &State) {
     let Some(w) = &s.window else { return };
     let stats = if s.view == "top" { library::stats() } else { Default::default() };
+    let rated = smart::ratings();
     w.set_rows(model(s.view_items.iter().enumerate()
         .map(|(id, p)| {
             let name = match (s.view == "top").then(|| stats.get(p)).flatten() {
                 Some(v) => format!("{}  ·  {}×", stem(p), v.0).into(),
                 None => stem(p),
+            };
+            let name = match rated.get(p) {
+                Some(&n) => format!("{name}  {}", smart::stars(n)).into(),
+                None => name,
             };
             Row { name, id: id as i32 }
         })
@@ -101,7 +110,7 @@ fn reading() {
 fn indexed() {
     let view = with(|s| s.window.is_some().then(|| s.view.clone()));
     if let Some(view) = view {
-        if index::section(&view) != view || index::is_list(&view) { open_view(view); }
+        if index::section(&view) != view || index::is_list(&view) || view.starts_with("smart:") { open_view(view); }
     }
 }
 
@@ -109,6 +118,7 @@ fn indexed() {
 pub(crate) fn open_view(key: String) {
     // поиск относится к одному экрану
     if index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
+    if key.strip_prefix("smart:").is_some_and(smart::needs_tags) { index::refresh(indexed, reading); }
     with(|s| {
         if s.view != key { s.query.clear(); if let Some(w) = &s.window { w.set_query("".into()); } }
         s.view = key;
@@ -125,7 +135,7 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
@@ -138,7 +148,8 @@ pub(crate) fn open_view(key: String) {
         w.set_in_lib(matches!(index::section(&s.view), "all" | "fav" | "history" | "top" | "old" | "new" | "artists" | "albums" | "genres") || s.view.starts_with("dir:"));
         w.set_section(index::section(&s.view).into());
         w.set_is_groups(index::is_list(&s.view));
-        w.set_removable(s.view.starts_with("dir:") || s.view.starts_with("playlists/"));
+        w.set_removable(s.view.starts_with("dir:") || s.view.starts_with("playlists/") || s.view.starts_with("smart:"));
+        w.set_is_smart(s.view.starts_with("smart:"));
     });
 }
 
@@ -303,6 +314,8 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
                 let mut folders = library::list("folders.txt");
                 folders.retain(|d| d != Path::new(dir));
                 library::save("folders.txt", &folders);
+            } else if let Some(path) = arg.strip_prefix("smart:").and_then(smart::file_of).and_then(|f| system::file(&f)) {
+                let _ = std::fs::remove_file(path);
             } else if let Some(path) = system::file(&arg) {
                 let _ = std::fs::remove_file(path);
             }
@@ -321,6 +334,13 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
             if let Some(p) = with(|s| s.files.get(s.index).cloned()) {
                 let key = format!("t:{}", p.display());
                 if !home::pins().contains(&key) { pin(key); }
+            }
+        }
+        "rate" => {
+            if let Some(p) = with(|s| s.files.get(s.index).cloned()) {
+                smart::rate(&p, arg.parse().unwrap_or(0));
+                let view = with(|s| s.view.clone());
+                open_view(view);
             }
         }
         _ => {}
@@ -388,7 +408,9 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         let byline: Vec<&str> = [s.info.artist.as_str(), s.info.album.as_str()].into_iter().filter(|v| !v.is_empty()).collect();
         let sleep = s.sleep.label();
         let speed = if s.sound.rate() == 1.0 { String::new() } else { format!("{}×", s.sound.rate()) };
-        let mut line = vec![sleep.clone(), speed, ab::label(s), byline.join(" • ")];
+        let rating = s.files.get(s.index).map_or(0, |p| smart::ratings().get(p).copied().unwrap_or(0));
+        w.set_rating(rating as i32);
+        let mut line = vec![sleep.clone(), speed, ab::label(s), byline.join(" • "), smart::stars(rating)];
         line.retain(|v| !v.is_empty());
         w.set_byline(line.join(" · ").into());
         w.set_speed((s.sound.rate() * 100.0).round() as i32);

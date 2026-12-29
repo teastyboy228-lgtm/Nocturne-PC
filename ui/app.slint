@@ -23,6 +23,20 @@ export component Main inherits Window {
     in property <string> track: "Файл не выбран";
     in property <string> artist;
     in property <string> sleep-label;
+    in property <[Item]> smarts;
+    in property <bool> is-smart;
+    in property <int> rating;
+    in-out property <string> sm-name;
+    in-out property <int> sm-rating;
+    in-out property <string> sm-artist;
+    in-out property <string> sm-genre;
+    in-out property <string> sm-plays;
+    in-out property <string> sm-idle;
+    in-out property <string> sm-added;
+    in-out property <string> sm-limit;
+    in-out property <int> sm-order;
+    in property <string> sm-status;
+    callback smart(string);
     in property <int> speed: 100;
     in property <float> ab-a: -1; // метки A–B в долях трека, -1 нет
     in property <float> ab-b: -1;
@@ -132,6 +146,9 @@ export component Main inherits Window {
                     Menu { MenuItem { title: "Закрепить / открепить"; activated => { root.pin("p:" + p.key); } } }
                     Line { icon: "M 4 2 L 13 0 V 11 H 9 V 8 H 11 V 3 L 6 4 V 14 H 2 V 11 H 4 Z"; text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
                 }
+                Text { text: "УМНЫЕ"; color: Th.dim; font-size: 11px; height: 28px; vertical-alignment: bottom; }
+                for p in smarts: Line { icon: "M 7 0 L 9 5 L 14 7 L 9 9 L 7 14 L 5 9 L 0 7 L 5 5 Z"; text: p.name; active: view-key == p.key; clicked => { open-view(p.key); } }
+                Line { icon: "M 6 0 H 8 V 6 H 14 V 8 H 8 V 14 H 6 V 8 H 0 V 6 H 6 Z"; text: "Новый умный"; active: view-key == "smart-edit"; clicked => { smart("new"); } }
                 Line { icon: "M 2 0 H 9 L 12 3 V 14 H 2 Z"; text: "Открыть файл…"; clicked => { open(); } }
                 Line { icon: "M 0 7 H 3 V 14 H 0 Z M 5 0 H 9 V 14 H 5 Z M 11 4 H 14 V 14 H 11 Z"; text: "Статистика"; active: view-key == "stat"; clicked => { open-view("stat"); } }
                 Line { icon: "M 0 0 H 7 L 14 7 L 7 14 L 0 7 Z"; text: "Теги трека"; active: view-key == "tags"; clicked => { open-view("tags"); } }
@@ -141,11 +158,14 @@ export component Main inherits Window {
                 padding: 14px; spacing: 10px; horizontal-stretch: 1;
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat"; placeholder-text: "Поиск в списке"; text <=> root.query; edited(t) => { search(t); } }
+                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit"; placeholder-text: "Поиск в списке"; text <=> root.query; edited(t) => { search(t); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Text { text: view-title; color: Th.text; font-size: 24px; font-weight: 700; horizontal-stretch: 1; overflow: elide; }
+                    if view-key == "smart-edit": Text { text: sm-status; color: Th.dim; vertical-alignment: center; }
+                    if view-key == "smart-edit": Btn { text: "Сохранить"; main: true; clicked => { smart("save"); } }
+                    if is-smart: Btn { text: "Изменить"; clicked => { smart("edit"); } }
                     if removable: Btn {
                         text: confirm ? "Точно убрать?" : "Убрать";
                         clicked => { if confirm { lib("remove", view-key); } confirm = !confirm; }
@@ -166,6 +186,37 @@ export component Main inherits Window {
                     dirs := HorizontalLayout { spacing: 6px; alignment: start;
                         for f in folders: Btn { text: f.name; main: view-key == f.key; clicked => { open-view(f.key); } }
                         Btn { text: "+ Папка"; clicked => { lib("add-folder", ""); } }
+                    }
+                }
+                if view-key == "smart-edit": Flickable {
+                    VerticalLayout {
+                        spacing: 6px; alignment: start;
+                        Text { text: "Название"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-name; }
+                        Text { text: "Оценка не ниже"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for n in ["любая", "★", "★★", "★★★", "★★★★", "★★★★★"]: Btn { text: n; main: n == (sm-rating == 0 ? "любая" : sm-rating == 1 ? "★" : sm-rating == 2 ? "★★" : sm-rating == 3 ? "★★★" : sm-rating == 4 ? "★★★★" : "★★★★★");
+                                clicked => { sm-rating = n == "любая" ? 0 : n.character-count; } }
+                        }
+                        Text { text: "Исполнитель содержит"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-artist; placeholder-text: "любой"; }
+                        Text { text: "Жанр содержит"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-genre; placeholder-text: "любой"; }
+                        Text { text: "Прослушан не меньше (раз)"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-plays; input-type: number; placeholder-text: "не важно"; }
+                        Text { text: "Не слушал дней"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-idle; input-type: number; placeholder-text: "не важно"; }
+                        Text { text: "Добавлен за последние (дней)"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-added; input-type: number; placeholder-text: "не важно"; }
+                        Text { text: "Не больше треков"; color: Th.dim; }
+                        LineEdit { text <=> root.sm-limit; input-type: number; placeholder-text: "без ограничения"; }
+                        Text { text: "Порядок"; color: Th.dim; }
+                        Flickable { height: 34px; content-width: max(self.width, orders.preferred-width);
+                            orders := HorizontalLayout { spacing: 6px; alignment: start;
+                                for o in [{ n: "по имени", v: 0 }, { n: "случайно", v: 1 }, { n: "часто", v: 2 }, { n: "давно", v: 3 }, { n: "новые", v: 4 }, { n: "по оценке", v: 5 }]:
+                                    Btn { text: o.n; main: sm-order == o.v; clicked => { sm-order = o.v; } }
+                            }
+                        }
                     }
                 }
                 if view-key == "stat": ListView {
@@ -219,7 +270,7 @@ export component Main inherits Window {
                         Shelf { title: "Плейлисты"; cards: lists; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
                     }
                 }
-                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat" && !is-groups: ListView {
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: ListView {
                     for item in rows: TrackMenu {
                         height: 32px; playlists: root.playlists;
                         in-playlist: root.in-playlist;
@@ -296,6 +347,11 @@ export component Main inherits Window {
                             Menu {
                                 title: "Добавить в плейлист";
                                 for p in playlists: MenuItem { title: p.name; activated => { lib("append", p.name); } }
+                            }
+                            Menu {
+                                title: "Оценка";
+                                for v in [{ n: "★★★★★", k: "5", p: 5 }, { n: "★★★★", k: "4", p: 4 }, { n: "★★★", k: "3", p: 3 }, { n: "★★", k: "2", p: 2 }, { n: "★", k: "1", p: 1 }, { n: "Без оценки", k: "0", p: 0 }]:
+                                    MenuItem { title: (root.rating == v.p ? "● " : "") + v.n; activated => { lib("rate", v.k); } }
                             }
                             Menu {
                                 title: "Скорость";

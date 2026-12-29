@@ -133,6 +133,15 @@ export component TrackMenu inherits ContextMenuArea {
         }
         if in-playlist: MenuItem { title: "Убрать из плейлиста"; activated => { root.act("unlist", ""); } }
         MenuItem { title: "В избранное / из избранного"; activated => { root.act("star", ""); } }
+        Menu {
+            title: "Оценка";
+            MenuItem { title: "★★★★★"; activated => { root.act("rate", "5"); } }
+            MenuItem { title: "★★★★"; activated => { root.act("rate", "4"); } }
+            MenuItem { title: "★★★"; activated => { root.act("rate", "3"); } }
+            MenuItem { title: "★★"; activated => { root.act("rate", "2"); } }
+            MenuItem { title: "★"; activated => { root.act("rate", "1"); } }
+            MenuItem { title: "Без оценки"; activated => { root.act("rate", "0"); } }
+        }
         MenuItem { title: "Закрепить трек на главной"; activated => { root.act("pin", ""); } }
         MenuItem { title: "Закрепить альбом на главной"; activated => { root.act("pin-album", ""); } }
         MenuSeparator { }

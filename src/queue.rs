@@ -27,6 +27,12 @@ pub(crate) fn act(action: slint::SharedString, from: i32, id: i32, arg: slint::S
             library::save(&view, &items);
             open_view(view);
         }
+        "rate" => {
+            smart::rate(&path, arg.parse().unwrap_or(0));
+            let view = with(|s| s.view.clone());
+            open_view(view);
+            update();
+        }
         "star" => {
             with(|s| {
                 match s.favs.iter().position(|f| *f == path) {

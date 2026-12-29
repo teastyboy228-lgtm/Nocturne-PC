@@ -33,6 +33,7 @@ pub fn tracks(key: &str) -> Vec<PathBuf> {
         "fav" => list("favorites.txt"),
         "top" | "old" | "new" => mix(key),
         "history" => list("history.txt"),
+        k if k.starts_with("smart:") => crate::smart::tracks(&k[6..]),
         k if k.starts_with("artist:") || k.starts_with("album:") || k.starts_with("genre:") => crate::index::tracks(k),
         k if k.starts_with("dir:") => {
             let mut out = Vec::new();
