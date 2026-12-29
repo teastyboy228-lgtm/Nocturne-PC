@@ -1,7 +1,7 @@
 import { ListView, LineEdit, Palette } from "std-widgets.slint";
-import { Th } from "theme.slint";
+import { Th, Group } from "theme.slint";
 import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting, Next, BarBtn, TrackMenu } from "widgets.slint";
-export { Th, Row, Item, Card, Next }
+export { Th, Row, Item, Card, Next, Group }
 
 export component Main inherits Window {
     in property <bool> o-start;
@@ -35,6 +35,14 @@ export component Main inherits Window {
     in property <string> view-key;
     in property <bool> in-lib;
     in property <bool> in-playlist;
+    in property <string> section;
+    in property <bool> is-groups;
+    in property <bool> removable;
+    in property <[Group]> groups;
+    in property <string> group-note;
+    in-out property <string> query;
+    pure callback group-cover(string) -> image;
+    callback play-group(string);
     in property <string> view-title;
     in property <[Row]> rows;
     in property <[Row]> queue;
@@ -124,12 +132,12 @@ export component Main inherits Window {
                 padding: 14px; spacing: 10px; horizontal-stretch: 1;
                 HorizontalLayout {
                     spacing: 8px;
-                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat"; placeholder-text: "Поиск в списке"; edited(t) => { search(t); } }
+                    LineEdit { enabled: view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat"; placeholder-text: "Поиск в списке"; text <=> root.query; edited(t) => { search(t); } }
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     Text { text: view-title; color: Th.text; font-size: 24px; font-weight: 700; horizontal-stretch: 1; overflow: elide; }
-                    if view-key.character-count > 4 && view-key != "history": Btn {
+                    if removable: Btn {
                         text: confirm ? "Точно убрать?" : "Убрать";
                         clicked => { if confirm { lib("remove", view-key); } confirm = !confirm; }
                     }
@@ -138,9 +146,9 @@ export component Main inherits Window {
                     height: 34px;
                     content-width: max(self.width, sections.preferred-width);
                     sections := HorizontalLayout { spacing: 6px; alignment: start;
-                        for t in [{ name: "Все треки", key: "all" }, { name: "Избранное", key: "fav" }, { name: "История", key: "history" },
+                        for t in [{ name: "Все треки", key: "all" }, { name: "Исполнители", key: "artists" }, { name: "Альбомы", key: "albums" }, { name: "Жанры", key: "genres" }, { name: "Избранное", key: "fav" }, { name: "История", key: "history" },
                                   { name: "Часто слушаю", key: "top" }, { name: "Давно не слушал", key: "old" }, { name: "Новое", key: "new" }]:
-                            Btn { text: t.name; main: view-key == t.key; clicked => { open-view(t.key); } }
+                            Btn { text: t.name; main: section == t.key; clicked => { open-view(t.key); } }
                     }
                 }
                 if in-lib: Flickable {
@@ -172,6 +180,28 @@ export component Main inherits Window {
                     }
                     Text { text: edit-status; color: Th.dim; wrap: word-wrap; }
                 }
+                if is-groups && group-note != "": Text { text: group-note; color: Th.dim; wrap: word-wrap; }
+                // сетка из строк: ListView создаёт только видимые, обложки читаются по мере прокрутки
+                if is-groups: grid := ListView {
+                    property <int> cols: max(1, floor(self.visible-width / 162px));
+                    for row in ceil(groups.length / self.cols): Rectangle {
+                        height: 204px;
+                        for col in grid.cols: cell := Rectangle {
+                            property <int> at: row * grid.cols + col;
+                            x: col * 162px; y: 0; width: 150px; height: 196px;
+                            if self.at < groups.length: ContextMenuArea {
+                                property <Group> g: groups[cell.at];
+                                width: 100%; height: 100%;
+                                Menu { MenuItem { title: "Играть"; activated => { root.play-group(g.key); } } }
+                                Rectangle { x: 0; y: 0; width: 150px; height: 150px; border-radius: section == "artists" ? 75px : 10px; clip: true; background: Th.surface;
+                                    Image { width: 100%; height: 100%; source: root.group-cover(g.key); image-fit: ImageFit.cover; } }
+                                Text { x: 0; y: 156px; width: 150px; text: g.name; color: Th.text; overflow: elide; }
+                                Text { x: 0; y: 175px; width: 150px; text: g.sub; color: Th.dim; font-size: 11px; overflow: elide; }
+                                TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.open-view(g.key); } }
+                            }
+                        }
+                    }
+                }
                 if view-key == "home": Flickable {
                     VerticalLayout { spacing: 16px; alignment: start;
                         Shelf { title: "Миксы для вас"; cards: mixes; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
@@ -180,7 +210,7 @@ export component Main inherits Window {
                         Shelf { title: "Плейлисты"; cards: lists; play(k) => { play-key(k); } pin(k) => { root.pin(k); } }
                     }
                 }
-                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat": ListView {
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat" && !is-groups: ListView {
                     for item in rows: TrackMenu {
                         height: 32px; playlists: root.playlists;
                         in-playlist: root.in-playlist;

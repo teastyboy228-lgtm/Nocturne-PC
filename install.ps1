@@ -2,6 +2,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 Stop-Process -Name nocturne-pc -Force -ErrorAction SilentlyContinue
+# время файлов из архива бывает старше прошлой сборки, и cargo их пропускает
+Get-ChildItem src, ui -File -Recurse | ForEach-Object { $_.LastWriteTime = Get-Date }
 cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "Сборка не удалась" }
 $dir = "$env:LOCALAPPDATA\Nocturne"

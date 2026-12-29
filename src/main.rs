@@ -2,6 +2,7 @@
 
 mod fx;
 mod home;
+mod index;
 mod library;
 mod lyrics;
 mod media;
@@ -110,6 +111,8 @@ fn show() {
         w.on_play_key(|k| play_key(k.to_string()));
         w.on_pin(|k| pin(k.to_string()));
         w.on_act(queue::act);
+        w.on_group_cover(|key| group_cover(&key));
+        w.on_play_group(|key| { open_view(key.to_string()); play_from(0); });
         show_sidebar(&w);
         let (mode, pick, compact) = system::load_look();
         w.global::<Th>().set_mode(mode);

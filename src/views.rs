@@ -2,9 +2,13 @@
 use crate::*;
 
 pub(crate) fn source_title(key: &str) -> String {
+    if let Some(name) = index::title(key) { return name; }
     match key {
         "" => String::new(),
         "home" => "Главная".into(),
+        "artists" => "Исполнители".into(),
+        "albums" => "Альбомы".into(),
+        "genres" => "Жанры".into(),
         queue::FILE => "Своя очередь".into(),
         "look" => "Оформление".into(),
         "sound" => "Звук".into(),
@@ -49,11 +53,49 @@ pub(crate) fn fill_view(s: &State) {
         })
         .filter(|r| r.name.to_lowercase().contains(&s.query))
         .collect()));
+    fill_groups(s, w);
+}
+
+thread_local! {
+    // обложка группы берётся у первого трека; читается только для видимых карточек
+    static GROUP_FIRST: std::cell::RefCell<std::collections::HashMap<String, PathBuf>> = Default::default();
+}
+
+fn fill_groups(s: &State, w: &Main) {
+    if !index::is_list(&s.view) {
+        w.set_groups(model(Vec::new()));
+        return;
+    }
+    let groups = index::groups(&s.view);
+    GROUP_FIRST.with_borrow_mut(|m| {
+        m.clear();
+        m.extend(groups.iter().filter_map(|g| Some((g.key.clone(), g.tracks.first()?.clone()))));
+    });
+    w.set_group_note(if !groups.is_empty() { "" } else if index::scanning() { "Читаю теги…" } else { "Пусто. Добавьте папку с музыкой в библиотеку." }.into());
+    w.set_groups(model(groups.into_iter()
+        .filter(|g| g.name.to_lowercase().contains(&s.query) || g.sub.to_lowercase().contains(&s.query))
+        .map(|g| Group { key: g.key.into(), name: g.name.into(), sub: g.sub.into() })
+        .collect()));
+}
+
+pub(crate) fn group_cover(key: &str) -> slint::Image {
+    GROUP_FIRST.with_borrow(|m| m.get(key).cloned()).map_or_else(Default::default, |p| cached_cover(&p))
+}
+
+/// Теги дочитаны в фоне: обновляем открытый раздел.
+fn indexed() {
+    let view = with(|s| s.window.is_some().then(|| s.view.clone()));
+    if let Some(view) = view {
+        if index::section(&view) != view || index::is_list(&view) { open_view(view); }
+    }
 }
 
 /// Только показывает список: очередь и воспроизведение не меняются.
 pub(crate) fn open_view(key: String) {
+    // поиск относится к одному экрану
+    if index::is_list(index::section(&key)) { index::refresh(indexed); }
     with(|s| {
+        if s.view != key { s.query.clear(); if let Some(w) = &s.window { w.set_query("".into()); } }
         s.view = key;
         let home = s.view == "home";
         if s.view == "tags" {
@@ -68,7 +110,7 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat") { Vec::new() } else { library::tracks(&s.view) };
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
@@ -78,7 +120,10 @@ pub(crate) fn open_view(key: String) {
         w.set_view_title(source_title(&s.view).into());
         w.set_view_key(s.view.as_str().into());
         w.set_in_playlist(s.view.starts_with("playlists/"));
-        w.set_in_lib(matches!(s.view.as_str(), "all" | "fav" | "history" | "top" | "old" | "new") || s.view.starts_with("dir:"));
+        w.set_in_lib(matches!(index::section(&s.view), "all" | "fav" | "history" | "top" | "old" | "new" | "artists" | "albums" | "genres") || s.view.starts_with("dir:"));
+        w.set_section(index::section(&s.view).into());
+        w.set_is_groups(index::is_list(&s.view));
+        w.set_removable(s.view.starts_with("dir:") || s.view.starts_with("playlists/"));
     });
 }
 
