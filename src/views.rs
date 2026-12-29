@@ -5,6 +5,7 @@ pub(crate) fn source_title(key: &str) -> String {
     match key {
         "" => String::new(),
         "home" => "Главная".into(),
+        queue::FILE => "Своя очередь".into(),
         "look" => "Оформление".into(),
         "sound" => "Звук".into(),
         "tags" => "Теги трека".into(),
@@ -56,7 +57,7 @@ pub(crate) fn open_view(key: String) {
         s.view = key;
         let home = s.view == "home";
         if s.view == "tags" {
-            s.edit_path = s.files.get(s.index).cloned();
+            s.edit_path = s.edit_target.take().or_else(|| s.files.get(s.index).cloned());
             s.found_cover = None;
             if let Some(w) = &s.window { w.set_has_found_cover(false); }
             if let (Some(w), Some(p)) = (&s.window, &s.edit_path) {
@@ -76,6 +77,7 @@ pub(crate) fn open_view(key: String) {
         let Some(w) = &s.window else { return };
         w.set_view_title(source_title(&s.view).into());
         w.set_view_key(s.view.as_str().into());
+        w.set_in_playlist(s.view.starts_with("playlists/"));
         w.set_in_lib(matches!(s.view.as_str(), "all" | "fav" | "history" | "top" | "old" | "new") || s.view.starts_with("dir:"));
     });
 }
@@ -165,12 +167,6 @@ pub(crate) fn play_key(key: String) {
 pub(crate) fn pin(key: String) {
     home::toggle_pin(&key);
     with(|s| if s.view == "home" { show_home(s) });
-}
-
-pub(crate) fn pin_row(id: i32, album: bool) {
-    let Some(path) = with(|s| s.view_items.get(id as usize).cloned()) else { return };
-    let key = if album { home::album_key(&path) } else { Some(format!("t:{}", path.display())) };
-    if let Some(k) = key { if !home::pins().contains(&k) { pin(k); } }
 }
 
 pub(crate) fn play_from(index: i32) {

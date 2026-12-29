@@ -113,3 +113,31 @@ export component BarBtn inherits Rectangle {
     if on: Rectangle { x: 15px; y: 38px; width: 4px; height: 4px; border-radius: 2px; background: Th.accent; }
     a := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
+
+// Меню трека по правой кнопке: общее для списков, очереди и «Далее»
+export component TrackMenu inherits ContextMenuArea {
+    in property <[Item]> playlists;
+    in property <bool> queued;      // строка очереди: можно двигать и убирать
+    in property <bool> in-playlist; // открыт плейлист
+    callback act(string, string);
+    Menu {
+        MenuItem { title: "Играть следующим"; activated => { root.act("next", ""); } }
+        MenuItem { title: "В конец очереди"; activated => { root.act("last", ""); } }
+        if queued: MenuItem { title: "Выше"; activated => { root.act("up", ""); } }
+        if queued: MenuItem { title: "Ниже"; activated => { root.act("down", ""); } }
+        if queued: MenuItem { title: "Убрать из очереди"; activated => { root.act("remove", ""); } }
+        MenuSeparator { }
+        Menu {
+            title: "Добавить в плейлист";
+            for p in playlists: MenuItem { title: p.name; activated => { root.act("add", p.name); } }
+        }
+        if in-playlist: MenuItem { title: "Убрать из плейлиста"; activated => { root.act("unlist", ""); } }
+        MenuItem { title: "В избранное / из избранного"; activated => { root.act("star", ""); } }
+        MenuItem { title: "Закрепить трек на главной"; activated => { root.act("pin", ""); } }
+        MenuItem { title: "Закрепить альбом на главной"; activated => { root.act("pin-album", ""); } }
+        MenuSeparator { }
+        MenuItem { title: "Теги трека"; activated => { root.act("tags", ""); } }
+        MenuItem { title: "Показать в папке"; activated => { root.act("reveal", ""); } }
+        MenuItem { title: "Удалить файл в корзину…"; activated => { root.act("delete", ""); } }
+    }
+}

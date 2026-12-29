@@ -1,6 +1,6 @@
 import { ListView, LineEdit, Palette } from "std-widgets.slint";
 import { Th } from "theme.slint";
-import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting, Next, BarBtn } from "widgets.slint";
+import { Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting, Next, BarBtn, TrackMenu } from "widgets.slint";
 export { Th, Row, Item, Card, Next }
 
 export component Main inherits Window {
@@ -34,6 +34,7 @@ export component Main inherits Window {
     in property <string> source;
     in property <string> view-key;
     in property <bool> in-lib;
+    in property <bool> in-playlist;
     in property <string> view-title;
     in property <[Row]> rows;
     in property <[Row]> queue;
@@ -41,7 +42,8 @@ export component Main inherits Window {
     in property <[Card]> again;
     in property <[Card]> stale;
     in property <[Card]> lists;
-    callback play-key(string); callback pin(string); callback pin-row(int, bool);
+    callback play-key(string); callback pin(string);
+    callback act(string, int, int, string); // действие, откуда, номер, аргумент
     in property <[Item]> folders;
     in property <[Item]> playlists;
     in property <int> current;
@@ -179,12 +181,10 @@ export component Main inherits Window {
                     }
                 }
                 if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "lyr" && view-key != "stat": ListView {
-                    for item in rows: ContextMenuArea {
-                        height: 32px;
-                        Menu {
-                            MenuItem { title: "Закрепить трек"; activated => { pin-row(item.id, false); } }
-                            MenuItem { title: "Закрепить альбом"; activated => { pin-row(item.id, true); } }
-                        }
+                    for item in rows: TrackMenu {
+                        height: 32px; playlists: root.playlists;
+                        in-playlist: root.in-playlist;
+                        act(a, v) => { root.act(a, 0, item.id, v); }
                         Line { text: item.name; clicked => { keys.focus(); play-item(item.id); } }
                     }
                 }
@@ -202,7 +202,11 @@ export component Main inherits Window {
                         function scroll() { self.content-y = min(0px, max(self.visible-height - self.content-height, self.visible-height / 2 - self.cur * 32px)); }
                         changed cur => { self.scroll(); }
                         changed visible-height => { self.scroll(); }
-                        for item in queue: Line { text: item.name; active: item.id == current; clicked => { keys.focus(); pick(item.id); } }
+                        for item in queue: TrackMenu {
+                            height: 32px; playlists: root.playlists; queued: true;
+                            act(a, v) => { root.act(a, 1, item.id, v); }
+                            Line { text: item.name; active: item.id == current; clicked => { keys.focus(); pick(item.id); } }
+                        }
                     }
                     name := LineEdit { placeholder-text: "Название плейлиста"; }
                     HorizontalLayout {
@@ -316,11 +320,13 @@ export component Main inherits Window {
                         Btn { text: "Далее"; main: tab == 0; clicked => { expand(0); } }
                         Btn { text: "Текст"; main: tab == 1; clicked => { expand(1); } }
                         if tab == 1 && !synced: Btn { text: "Найти синхронный текст"; clicked => { find-lyrics(); } }
-                        Btn { text: "Свернуть"; clicked => { expand(-1); keys.focus(); } }
                     }
                     if tab == 1 && lyric-status != "": Text { text: lyric-status; color: #ffffffb0; }
                     if tab == 0: ListView {
-                        for n in upnext: Rectangle {
+                        for n in upnext: TrackMenu {
+                            height: 60px; playlists: root.playlists; queued: true;
+                            act(a, v) => { root.act(a, 2, n.id, v); }
+                            Rectangle {
                             height: 60px; border-radius: 8px;
                             background: n.id == current ? #ffffff20 : row.has-hover ? #ffffff12 : transparent;
                             Rectangle { x: 8px; y: 8px; width: 44px; height: 44px; border-radius: 6px; clip: true; background: #00000040;
@@ -329,6 +335,7 @@ export component Main inherits Window {
                             Text { x: 64px; y: 33px; width: parent.width - 130px; text: n.artist; color: #ffffff90; font-size: 11px; overflow: elide; }
                             Text { x: parent.width - 56px; width: 48px; height: 100%; vertical-alignment: center; horizontal-alignment: right; text: n.time; color: #ffffff90; }
                             row := TouchArea { clicked => { keys.focus(); pick(n.id); } }
+                        }
                         }
                     }
                     if tab == 1 && lyrics.length == 0: Text { text: "Текста нет. Положите рядом с треком файл .lrc или нажмите поиск."; color: #ffffffb0; wrap: word-wrap; vertical-stretch: 1; }

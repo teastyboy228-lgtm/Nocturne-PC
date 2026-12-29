@@ -8,6 +8,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 lofty = "0.26.0"
 rfd = "0.18.0"
 rodio = "0.23.0"
+trash = "5"
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "system-tray", "unstable-winit-030"] }
 
 [profile.release]

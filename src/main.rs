@@ -7,6 +7,7 @@ mod lyrics;
 mod media;
 mod online;
 mod playback;
+mod queue;
 mod views;
 mod system;
 mod tags;
@@ -56,6 +57,7 @@ struct State {
     big_of: Option<PathBuf>,      // для какого файла большая обложка
     tint_of: Option<PathBuf>,     // для какого файла посчитан цвет панели
     edit_path: Option<PathBuf>,  // файл, открытый в редакторе тегов
+    edit_target: Option<PathBuf>, // трек из меню для редактора, иначе текущий
     opt: system::Options,
     sound: fx::Sound,
     fading: Option<Player>, // уходящий трек при кроссфейде
@@ -107,7 +109,7 @@ fn show() {
         w.on_play_item(play_from);
         w.on_play_key(|k| play_key(k.to_string()));
         w.on_pin(|k| pin(k.to_string()));
-        w.on_pin_row(pin_row);
+        w.on_act(queue::act);
         show_sidebar(&w);
         let (mode, pick, compact) = system::load_look();
         w.global::<Th>().set_mode(mode);

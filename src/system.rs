@@ -137,3 +137,14 @@ pub fn save_options(o: Options) {
     let v = [o.start, o.top, o.tray, o.click, o.mini].map(|b| if b { "1" } else { "0" });
     write("options.txt", v.join(" "));
 }
+
+/// Открывает Проводник с выделенным файлом.
+pub fn reveal(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
