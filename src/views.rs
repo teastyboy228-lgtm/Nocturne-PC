@@ -71,7 +71,7 @@ fn fill_groups(s: &State, w: &Main) {
         m.clear();
         m.extend(groups.iter().filter_map(|g| Some((g.key.clone(), g.tracks.first()?.clone()))));
     });
-    w.set_group_note(if !groups.is_empty() { "" } else if index::scanning() { "Читаю теги…" } else { "Пусто. Добавьте папку с музыкой в библиотеку." }.into());
+    w.set_group_note(if !groups.is_empty() { String::new() } else if index::scanning() { reading_note() } else { "Пусто. Добавьте папку с музыкой в библиотеку.".into() }.into());
     w.set_groups(model(groups.into_iter()
         .filter(|g| g.name.to_lowercase().contains(&s.query) || g.sub.to_lowercase().contains(&s.query))
         .map(|g| Group { key: g.key.into(), name: g.name.into(), sub: g.sub.into() })
@@ -80,6 +80,21 @@ fn fill_groups(s: &State, w: &Main) {
 
 pub(crate) fn group_cover(key: &str) -> slint::Image {
     GROUP_FIRST.with_borrow(|m| m.get(key).cloned()).map_or_else(Default::default, |p| cached_cover(&p))
+}
+
+fn reading_note() -> String {
+    match index::progress() {
+        (_, 0) => "Читаю теги…".into(),
+        (done, total) => format!("Читаю теги: {done} из {total}"),
+    }
+}
+
+/// Счётчик первого чтения: список не перестраиваем, меняем только надпись.
+fn reading() {
+    with(|s| {
+        let Some(w) = &s.window else { return };
+        if index::scanning() && index::is_list(&s.view) && !w.get_group_note().is_empty() { w.set_group_note(reading_note().into()); }
+    });
 }
 
 /// Теги дочитаны в фоне: обновляем открытый раздел.
@@ -93,7 +108,7 @@ fn indexed() {
 /// Только показывает список: очередь и воспроизведение не меняются.
 pub(crate) fn open_view(key: String) {
     // поиск относится к одному экрану
-    if index::is_list(index::section(&key)) { index::refresh(indexed); }
+    if index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
     with(|s| {
         if s.view != key { s.query.clear(); if let Some(w) = &s.window { w.set_query("".into()); } }
         s.view = key;
@@ -371,7 +386,11 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         let Some(w) = s.window.as_ref().map(|w| w.clone_strong()) else { return };
         w.set_artist(s.info.artist.as_str().into());
         let byline: Vec<&str> = [s.info.artist.as_str(), s.info.album.as_str()].into_iter().filter(|v| !v.is_empty()).collect();
-        w.set_byline(byline.join(" • ").into());
+        let sleep = s.sleep.label();
+        let mut line = byline.join(" • ");
+        if !sleep.is_empty() { line = if line.is_empty() { sleep.clone() } else { format!("{sleep} · {line}") }; }
+        w.set_byline(line.into());
+        w.set_sleep_label(sleep.into());
         // цвет нижней панели меняется вместе с треком
         let current = s.files.get(s.index).cloned();
         if s.tint_of != current {

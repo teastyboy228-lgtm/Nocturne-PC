@@ -22,6 +22,8 @@ export component Main inherits Window {
     forward-focus: keys;
     in property <string> track: "Файл не выбран";
     in property <string> artist;
+    in property <string> sleep-label;
+    callback sleep(int); // минуты, 0 выключить, -1 до конца трека
     in property <string> byline; // исполнитель • альбом
     in property <image> cover;
     in property <string> time;
@@ -285,6 +287,16 @@ export component Main inherits Window {
                             Menu {
                                 title: "Добавить в плейлист";
                                 for p in playlists: MenuItem { title: p.name; activated => { lib("append", p.name); } }
+                            }
+                            Menu {
+                                title: sleep-label == "" ? "Таймер сна" : "Таймер сна (" + sleep-label + ")";
+                                if sleep-label != "": MenuItem { title: "Выключить"; activated => { root.sleep(0); } }
+                                MenuItem { title: "15 минут"; activated => { root.sleep(15); } }
+                                MenuItem { title: "30 минут"; activated => { root.sleep(30); } }
+                                MenuItem { title: "45 минут"; activated => { root.sleep(45); } }
+                                MenuItem { title: "1 час"; activated => { root.sleep(60); } }
+                                MenuItem { title: "1,5 часа"; activated => { root.sleep(90); } }
+                                MenuItem { title: "До конца трека"; activated => { root.sleep(-1); } }
                             }
                             MenuItem { title: "Закрепить на главной"; activated => { lib("pin-track", ""); } }
                             MenuItem { title: "Теги трека"; activated => { if expanded { expand(-1); } open-view("tags"); } }

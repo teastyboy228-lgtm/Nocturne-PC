@@ -130,6 +130,8 @@ pub(crate) fn step(delta: isize) {
 /// За 5 секунд до конца ставит следующий трек в плеер, затем отмечает переход.
 pub(crate) fn gapless(s: &mut State) {
     if s.fading.as_ref().is_some_and(|p| p.empty()) { s.fading = None; }
+    // таймер «до конца трека»: следующий заранее не готовим
+    if s.sleep.track_end { return; }
     if s.sound.fade > 0 { return crossfade(s); }
     let Some((_, player)) = &s.audio else { return };
     if let Some((i, total)) = s.next {
@@ -327,6 +329,7 @@ pub(crate) fn tick() {
             s.counted = Some(p.clone());
         }
     });
+    with(|s| if s.sleep.track_end && s.audio.as_ref().is_some_and(|(_, p)| p.empty()) { sleep::stop_at_end(s) });
     // пустой плеер: переход не был подготовлен или очередь кончилась
     let next = with(|s| s.audio.as_ref().filter(|(_, p)| p.empty()).and_then(|_| auto_next(s)));
     if let Some(i) = next { play(i as i32); }

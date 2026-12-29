@@ -9,6 +9,7 @@ mod media;
 mod online;
 mod playback;
 mod queue;
+mod sleep;
 mod views;
 mod system;
 mod tags;
@@ -62,6 +63,7 @@ struct State {
     opt: system::Options,
     sound: fx::Sound,
     fading: Option<Player>, // уходящий трек при кроссфейде
+    sleep: sleep::Sleep,
     source: String, // ключ library::tracks, пусто = папка файла
     window: Option<Main>, // None, пока приложение живёт в трее
 }
@@ -111,6 +113,7 @@ fn show() {
         w.on_play_key(|k| play_key(k.to_string()));
         w.on_pin(|k| pin(k.to_string()));
         w.on_act(queue::act);
+        w.on_sleep(sleep::set);
         w.on_group_cover(|key| group_cover(&key));
         w.on_play_group(|key| { open_view(key.to_string()); play_from(0); });
         show_sidebar(&w);

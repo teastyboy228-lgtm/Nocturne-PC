@@ -1,8 +1,8 @@
 //! Теги всей библиотеки для разделов «Исполнители», «Альбомы», «Жанры».
 //! Кэш лежит в index.txt, перечитываются только новые и изменённые файлы.
 use crate::{library, system};
-use lofty::{file::TaggedFileExt, tag::{Accessor, ItemKey}};
-use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
+use lofty::{config::ParseOptions, file::TaggedFileExt, probe::Probe, tag::{Accessor, ItemKey}};
+use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}}};
 
 #[derive(Clone, PartialEq)]
 pub struct Entry { pub path: PathBuf, modified: u64, artist: String, owner: String, album: String, genre: String, disk: u32, track: u32 }
@@ -13,7 +13,14 @@ pub struct Group { pub key: String, pub name: String, pub sub: String, pub track
 static CACHE: Mutex<Option<Vec<Entry>>> = Mutex::new(None);
 static SCANNING: AtomicBool = AtomicBool::new(false);
 
+static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+static DONE: AtomicUsize = AtomicUsize::new(0);
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+
 pub fn scanning() -> bool { SCANNING.load(Ordering::Relaxed) }
+
+/// (прочитано, всего) для файлов, которые сейчас читаются заново.
+pub fn progress() -> (usize, usize) { (DONE.load(Ordering::Relaxed), TOTAL.load(Ordering::Relaxed)) }
 
 pub fn is_list(view: &str) -> bool { matches!(view, "artists" | "albums" | "genres") }
 
@@ -54,7 +61,9 @@ fn cached() -> Vec<Entry> {
 }
 
 fn read(path: PathBuf, modified: u64) -> Entry {
-    let file = lofty::read_from_path(&path).ok();
+    // обложки и длительность здесь не нужны, без них чтение заметно легче
+    let options = ParseOptions::new().read_cover_art(false).read_properties(false);
+    let file = Probe::open(&path).ok().and_then(|p| p.options(options).read().ok());
     let tag = file.as_ref().and_then(|f| f.primary_tag().or_else(|| f.first_tag()));
     let clean = |v: &str| v.replace(['\t', '\n', '\r'], " ").trim().to_string();
     let mut artist = tag.and_then(|t| t.artist()).map(|v| clean(&v)).unwrap_or_default();
@@ -75,20 +84,45 @@ fn read(path: PathBuf, modified: u64) -> Entry {
     }
 }
 
+/// Читает теги в несколько потоков; `progress` зовётся по ходу дела.
+fn read_all(jobs: &[(usize, PathBuf, u64)], progress: fn()) -> Vec<(usize, Entry)> {
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(|| {
+            let mut out = Vec::new();
+            while let Some((at, path, modified)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                out.push((*at, read(path.clone(), *modified)));
+                if (DONE.fetch_add(1, Ordering::Relaxed) + 1) % 25 == 0 { let _ = slint::invoke_from_event_loop(progress); }
+            }
+            out
+        })).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    })
+}
+
 /// Сверяет кэш с папками в фоне; `done` вызывается, только если что-то изменилось.
-pub fn refresh(done: fn()) {
+pub fn refresh(done: fn(), progress: fn()) {
     if SCANNING.swap(true, Ordering::Relaxed) { return; }
+    DONE.store(0, Ordering::Relaxed);
+    TOTAL.store(0, Ordering::Relaxed);
     std::thread::spawn(move || {
         let old = cached();
         let known: HashMap<&Path, &Entry> = old.iter().map(|e| (e.path.as_path(), e)).collect();
-        let new: Vec<Entry> = library::tracks("all").into_iter().map(|p| {
+        let mut kept = Vec::new();
+        let mut jobs = Vec::new();
+        for (at, p) in library::tracks("all").into_iter().enumerate() {
             let modified = p.metadata().and_then(|m| m.modified()).ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             match known.get(p.as_path()) {
-                Some(e) if e.modified == modified => (*e).clone(),
-                _ => read(p, modified),
+                Some(e) if e.modified == modified => kept.push((at, (*e).clone())),
+                _ => jobs.push((at, p, modified)),
             }
-        }).collect();
+        }
+        TOTAL.store(jobs.len(), Ordering::Relaxed);
+        kept.extend(read_all(&jobs, progress));
+        kept.sort_by_key(|e| e.0);
+        let new: Vec<Entry> = kept.into_iter().map(|e| e.1).collect();
         let changed = new != old;
         if changed {
             system::write("index.txt", new.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
@@ -96,8 +130,9 @@ pub fn refresh(done: fn()) {
             *CACHE.lock().unwrap() = Some(new);
         }
         SCANNING.store(false, Ordering::Relaxed);
-        // и после пустого первого прохода нужно убрать надпись о чтении тегов
-        if changed || old.is_empty() { let _ = slint::invoke_from_event_loop(done); }
+        // после первого прохода убираем надпись, даже если музыки нет; повторно не зовём,
+        // иначе пустая библиотека перечитывалась бы по кругу
+        if !ANNOUNCED.swap(true, Ordering::Relaxed) || changed { let _ = slint::invoke_from_event_loop(done); }
     });
 }
 
