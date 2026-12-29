@@ -95,3 +95,21 @@ export component Setting inherits Rectangle {
 
 
 export struct Next { title: string, artist: string, time: string, cover: image, id: int }
+
+// Кнопка нижней панели: контурный значок, включённое состояние отмечено цветом и точкой
+export component BarBtn inherits Rectangle {
+    in property <string> shape;
+    in property <bool> on;
+    in property <bool> solid;
+    in property <color> ink: Th.light ? Th.text : #e8e4ee;
+    callback clicked();
+    width: 34px; height: 44px;
+    Rectangle { x: 0; y: 5px; width: 34px; height: 34px; border-radius: 17px; background: a.has-hover ? #80808033 : transparent; }
+    Path {
+        x: 7px; y: 12px; width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24;
+        commands: shape; stroke: on ? Th.accent : ink; stroke-width: 1.7px;
+        fill: solid ? self.stroke : transparent;
+    }
+    if on: Rectangle { x: 15px; y: 38px; width: 4px; height: 4px; border-radius: 2px; background: Th.accent; }
+    a := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}

@@ -261,6 +261,12 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
                 library::save(&f, &items);
             });
         },
+        "pin-track" => {
+            if let Some(p) = with(|s| s.files.get(s.index).cloned()) {
+                let key = format!("t:{}", p.display());
+                if !home::pins().contains(&key) { pin(key); }
+            }
+        }
         _ => {}
     }
     with(|s| if let Some(w) = &s.window { show_sidebar(w); });
@@ -286,7 +292,7 @@ pub(crate) fn toggle_compact() {
         s.compact = !s.compact;
         let Some(w) = &s.window else { return };
         w.set_compact(s.compact);
-        let (width, height) = if s.compact { (660.0, 96.0) } else { (1200.0, 720.0) };
+        let (width, height) = if s.compact { (780.0, 96.0) } else { (1200.0, 720.0) };
         // размер меняем после пересчёта ограничений окна
         Timer::single_shot(Duration::from_millis(50), move || with(|s| if let Some(w) = &s.window { set_size(w, width, height) }));
     });
@@ -323,6 +329,14 @@ pub(crate) fn update() {
 pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         let Some(w) = s.window.as_ref().map(|w| w.clone_strong()) else { return };
         w.set_artist(s.info.artist.as_str().into());
+        let byline: Vec<&str> = [s.info.artist.as_str(), s.info.album.as_str()].into_iter().filter(|v| !v.is_empty()).collect();
+        w.set_byline(byline.join(" • ").into());
+        // цвет нижней панели меняется вместе с треком
+        let current = s.files.get(s.index).cloned();
+        if s.tint_of != current {
+            w.set_tint(tint(&w.get_cover()));
+            s.tint_of = current;
+        }
         w.set_volume(s.volume);
         let pos = position(s);
         w.set_expanded(s.expanded);

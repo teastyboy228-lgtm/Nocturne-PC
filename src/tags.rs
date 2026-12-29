@@ -3,7 +3,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::path::Path;
 
 #[derive(Default)]
-pub struct Info { pub title: String, pub artist: String }
+pub struct Info { pub title: String, pub artist: String, pub album: String }
 
 pub fn read(path: &Path) -> Info {
     let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -12,6 +12,7 @@ pub fn read(path: &Path) -> Info {
     Info {
         title: tag.and_then(|t| t.title()).map(|v| v.into_owned()).filter(|v| !v.is_empty()).unwrap_or(stem),
         artist: tag.and_then(|t| t.artist()).map(|v| v.into_owned()).unwrap_or_default(),
+        album: tag.and_then(|t| t.album()).map(|v| v.into_owned()).unwrap_or_default(),
     }
 }
 

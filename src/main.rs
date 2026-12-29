@@ -54,6 +54,7 @@ struct State {
     tab: i32,                     // 0 «Далее», 1 текст
     upnext: Vec<usize>,           // что сейчас показано в «Далее»
     big_of: Option<PathBuf>,      // для какого файла большая обложка
+    tint_of: Option<PathBuf>,     // для какого файла посчитан цвет панели
     edit_path: Option<PathBuf>,  // файл, открытый в редакторе тегов
     opt: system::Options,
     sound: fx::Sound,
@@ -98,7 +99,7 @@ fn show() {
         w.on_lyric_click(lyric_click);
         w.on_find_lyrics(find_lyrics);
         w.on_expand(expand);
-        with(|s| { s.expanded = false; s.lyrics_of = None; });
+        with(|s| { s.expanded = false; s.lyrics_of = None; s.tint_of = None; });
         w.on_find_tags(find_tags);
         w.on_pick_lyrics_dir(pick_lyrics_dir);
         w.on_option(|k| option(&k));
