@@ -132,6 +132,8 @@ pub(crate) fn gapless(s: &mut State) {
     if s.fading.as_ref().is_some_and(|p| p.empty()) { s.fading = None; }
     // таймер «до конца трека»: следующий заранее не готовим
     if s.sleep.track_end { return; }
+    // при повторе A–B следующий трек не нужен
+    if ab::looping(s) { return; }
     if s.sound.fade > 0 { return crossfade(s); }
     let Some((_, player)) = &s.audio else { return };
     if let Some((i, total)) = s.next {
@@ -145,7 +147,7 @@ pub(crate) fn gapless(s: &mut State) {
             save_session(s);
             library::remember(&s.files[i]);
         }
-    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(s.offset + player.get_pos()) < Duration::from_secs(5) {
+    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(position(s)) < Duration::from_secs(5) {
         let Some(i) = auto_next(s) else { return };
         let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
         s.next = Some((i, source.total_duration().unwrap_or_default()));
@@ -156,7 +158,7 @@ pub(crate) fn gapless(s: &mut State) {
 
 /// Следующий трек запускается вторым плеером, пока текущий затухает.
 pub(crate) fn crossfade(s: &mut State) {
-    let fade = Duration::from_secs(s.sound.fade as u64);
+    let fade = Duration::from_secs(s.sound.fade as u64).mul_f64(s.sound.rate());
     if s.total <= fade * 2 || s.total.saturating_sub(position(s)) > fade { return; }
     let Some(i) = auto_next(s) else { return };
     let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
@@ -164,7 +166,7 @@ pub(crate) fn crossfade(s: &mut State) {
     let Some((sink, player)) = &mut s.audio else { return };
     let new = Player::connect_new(sink.mixer());
     new.set_volume(gain(s.volume));
-    new.append(fx::wrap(source, &s.files[i], s.sound, Duration::ZERO, total).fade_in(fade));
+    new.append(fx::wrap(source, &s.files[i], s.sound, Duration::ZERO, total).fade_in(Duration::from_secs(s.sound.fade as u64)));
     s.fading = Some(std::mem::replace(player, new));
     s.index = i;
     s.total = total;
@@ -267,7 +269,7 @@ pub(crate) fn seek(x: f32) {
 }
 
 pub(crate) fn position(s: &State) -> Duration {
-    s.resume.unwrap_or_else(|| s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| s.offset + p.get_pos()))
+    s.resume.unwrap_or_else(|| s.audio.as_ref().map_or(Duration::ZERO, |(_, p)| s.offset + p.get_pos().mul_f64(s.sound.rate())))
 }
 
 pub(crate) fn save_session(s: &State) {
@@ -331,7 +333,7 @@ pub(crate) fn tick() {
     });
     with(|s| if s.sleep.track_end && s.audio.as_ref().is_some_and(|(_, p)| p.empty()) { sleep::stop_at_end(s) });
     // пустой плеер: переход не был подготовлен или очередь кончилась
-    let next = with(|s| s.audio.as_ref().filter(|(_, p)| p.empty()).and_then(|_| auto_next(s)));
+    let next = with(|s| s.audio.as_ref().filter(|(_, p)| p.empty() && !ab::looping(s)).and_then(|_| auto_next(s)));
     if let Some(i) = next { play(i as i32); }
     update();
 }

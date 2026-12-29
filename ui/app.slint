@@ -23,6 +23,11 @@ export component Main inherits Window {
     in property <string> track: "Файл не выбран";
     in property <string> artist;
     in property <string> sleep-label;
+    in property <int> speed: 100;
+    in property <float> ab-a: -1; // метки A–B в долях трека, -1 нет
+    in property <float> ab-b: -1;
+    callback set-speed(int);
+    callback ab();
     callback sleep(int); // минуты, 0 выключить, -1 до конца трека
     in property <string> byline; // исполнитель • альбом
     in property <image> cover;
@@ -107,6 +112,8 @@ export component Main inherits Window {
             if e.text == Key.RightArrow { nudge(5); return accept; }
             if e.text == Key.UpArrow { set-volume(volume + 0.05); return accept; }
             if e.text == Key.DownArrow { set-volume(volume - 0.05); return accept; }
+            // квадратная скобка или «х» на той же клавише
+            if e.text == "[" || e.text == "х" { ab(); return accept; }
             reject
         }
     }
@@ -264,6 +271,8 @@ export component Main inherits Window {
                 x: 0; y: 0; width: parent.width; height: seek-area.has-hover ? 5px : 3px; background: #80808040;
                 Rectangle { x: 0; width: parent.width * progress; background: Th.accent; }
             }
+            if ab-a >= 0: Rectangle { x: parent.width * ab-a; y: 0; width: 3px; height: 10px; background: bar.fg; }
+            if ab-b >= 0: Rectangle { x: parent.width * ab-b; y: 0; width: 3px; height: 10px; background: bar.fg; }
             seek-area := TouchArea { x: 0; y: 0; width: parent.width; height: 12px; mouse-cursor: pointer;
                 clicked => { seek(max(0, min(1, self.mouse-x / self.width))); } }
 
@@ -288,6 +297,12 @@ export component Main inherits Window {
                                 title: "Добавить в плейлист";
                                 for p in playlists: MenuItem { title: p.name; activated => { lib("append", p.name); } }
                             }
+                            Menu {
+                                title: "Скорость";
+                                for v in [{ n: "0,5×", p: 50 }, { n: "0,75×", p: 75 }, { n: "Обычная", p: 100 }, { n: "1,25×", p: 125 }, { n: "1,5×", p: 150 }, { n: "1,75×", p: 175 }, { n: "2×", p: 200 }]:
+                                    MenuItem { title: (root.speed == v.p ? "● " : "") + v.n; activated => { root.set-speed(v.p); } }
+                            }
+                            MenuItem { title: ab-b >= 0 ? "Выключить повтор A–B  [" : ab-a >= 0 ? "Повтор A–B: конец здесь  [" : "Повтор A–B: начало здесь  ["; activated => { root.ab(); } }
                             Menu {
                                 title: sleep-label == "" ? "Таймер сна" : "Таймер сна (" + sleep-label + ")";
                                 if sleep-label != "": MenuItem { title: "Выключить"; activated => { root.sleep(0); } }

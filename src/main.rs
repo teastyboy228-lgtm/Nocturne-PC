@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod fx;
+mod ab;
 mod home;
 mod index;
 mod library;
@@ -10,6 +11,7 @@ mod online;
 mod playback;
 mod queue;
 mod sleep;
+mod stretch;
 mod views;
 mod system;
 mod tags;
@@ -64,6 +66,7 @@ struct State {
     sound: fx::Sound,
     fading: Option<Player>, // уходящий трек при кроссфейде
     sleep: sleep::Sleep,
+    ab: Option<ab::Ab>,
     source: String, // ключ library::tracks, пусто = папка файла
     window: Option<Main>, // None, пока приложение живёт в трее
 }
@@ -114,6 +117,8 @@ fn show() {
         w.on_pin(|k| pin(k.to_string()));
         w.on_act(queue::act);
         w.on_sleep(sleep::set);
+        w.on_set_speed(ab::set_speed);
+        w.on_ab(ab::step);
         w.on_group_cover(|key| group_cover(&key));
         w.on_play_group(|key| { open_view(key.to_string()); play_from(0); });
         show_sidebar(&w);

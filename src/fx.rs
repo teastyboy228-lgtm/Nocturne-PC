@@ -1,19 +1,24 @@
 //! Эквалайзер, ReplayGain и затухание для кроссфейда поверх декодера.
-use crate::system;
+use crate::{stretch::Stretch, system};
 use lofty::{file::TaggedFileExt, tag::ItemKey};
 use rodio::{source::SeekError, ChannelCount, SampleRate, Source};
 use std::{path::Path, time::Duration};
 
 #[derive(Clone, Copy, Default)]
-pub struct Sound { pub eq: i32, pub rg: bool, pub fade: i32 }
+pub struct Sound { pub eq: i32, pub rg: bool, pub fade: i32, pub speed: i32 }
+
+impl Sound {
+    /// Во сколько раз быстрее обычного; 0 (не задано) считается обычной скоростью.
+    pub fn rate(&self) -> f64 { if self.speed == 0 { 1.0 } else { self.speed as f64 / 100.0 } }
+}
 
 pub fn load() -> Sound {
     let t = system::read("sound.txt").unwrap_or_default();
     let mut v = t.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
-    Sound { eq: v.next().unwrap_or(0).clamp(0, 4), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10) }
+    Sound { eq: v.next().unwrap_or(0).clamp(0, 4), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10), speed: v.next().unwrap_or(100).clamp(50, 200) }
 }
 
-pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {}", s.eq, s.rg as i32, s.fade)); }
+pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {} {}", s.eq, s.rg as i32, s.fade, s.speed)); }
 
 const FREQ: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
 /// Выкл, бас, вокал, рок, верха (дБ по полосам).
@@ -30,7 +35,7 @@ fn replay_gain(path: &Path) -> Option<f32> {
     Some(10f32.powf(db / 20.0).min(2.0))
 }
 
-pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total: Duration) -> Fx<S> {
+pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total: Duration) -> Stretch<Fx<S>> {
     let sr = inner.sample_rate().get() as f32;
     let ch = inner.channels().get() as usize;
     let preset = PRESETS[set.eq as usize];
@@ -45,9 +50,10 @@ pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total
         Band { c: [(1.0 + alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha / a) / a0], z: vec![[0.0; 2]; ch] }
     }).collect();
     let frames = |d: Duration| (d.as_secs_f64() * sr as f64) as u64;
-    let fade = Duration::from_secs(set.fade as u64);
+    let fade = Duration::from_secs(set.fade as u64).mul_f64(set.rate());
     let (fade_from, fade_len) = if set.fade > 0 && total > fade * 2 { (frames(total - fade), frames(fade)) } else { (u64::MAX, 1) };
-    Fx { inner, bands, gain, n: frames(start) * ch as u64, fade_from, fade_len }
+    let fx = Fx { inner, bands, gain, n: frames(start) * ch as u64, fade_from, fade_len };
+    Stretch::new(fx, (set.rate() * 100.0).round() as i32)
 }
 
 impl<S: Source> Iterator for Fx<S> {

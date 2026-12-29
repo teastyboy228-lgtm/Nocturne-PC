@@ -387,9 +387,15 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         w.set_artist(s.info.artist.as_str().into());
         let byline: Vec<&str> = [s.info.artist.as_str(), s.info.album.as_str()].into_iter().filter(|v| !v.is_empty()).collect();
         let sleep = s.sleep.label();
-        let mut line = byline.join(" • ");
-        if !sleep.is_empty() { line = if line.is_empty() { sleep.clone() } else { format!("{sleep} · {line}") }; }
-        w.set_byline(line.into());
+        let speed = if s.sound.rate() == 1.0 { String::new() } else { format!("{}×", s.sound.rate()) };
+        let mut line = vec![sleep.clone(), speed, ab::label(s), byline.join(" • ")];
+        line.retain(|v| !v.is_empty());
+        w.set_byline(line.join(" · ").into());
+        w.set_speed((s.sound.rate() * 100.0).round() as i32);
+        let at = |d: Duration| if s.total.is_zero() { -1.0 } else { d.as_secs_f32() / s.total.as_secs_f32() };
+        let marks = ab::marks(s);
+        w.set_ab_a(marks.map_or(-1.0, |m| at(m.a)));
+        w.set_ab_b(marks.and_then(|m| m.b).map_or(-1.0, at));
         w.set_sleep_label(sleep.into());
         // цвет нижней панели меняется вместе с треком
         let current = s.files.get(s.index).cloned();
