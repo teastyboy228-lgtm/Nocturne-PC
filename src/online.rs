@@ -1,4 +1,4 @@
-//! Обращения в интернет, только по кнопке: тексты из LRCLIB, Unison, NetEase и KuGou, теги и обложки из iTunes.
+//! Обращения в интернет, только по кнопке: тексты из LRCLIB, Unison, lrc.red, NetEase и KuGou, теги и обложки из iTunes.
 //! Используется HTTP-клиент самой Windows.
 
 pub struct Found { pub title: String, pub artist: String, pub album: String, pub cover: Option<Vec<u8>> }
@@ -63,6 +63,35 @@ mod web {
         let lrc = if text(&data, "format") == "ttml" { matching::ttml(&raw) } else { Some(raw) };
         // сервис просит указывать источник рядом с текстом
         Ok(lrc.and_then(|t| matching::synced(&t)).map(|t| format!("{t}\nLyrics from Unison (unison.betterlyrics.org)")))
+    }
+
+    /// lrc.red просит называть в запросах приложение и контакт.
+    const CONTACT: &str = "Nocturne-PC/0.1 (+https://github.com/teastyboy228-lgtm/Nocturne-PC; teastyboy228-lgtm@users.noreply.github.com)";
+
+    fn lrcred_get(url: &str) -> Result<HSTRING> {
+        let c = HttpClient::new()?;
+        c.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from(CONTACT))?;
+        c.GetStringAsync(&uri(url)?)?.join()
+    }
+
+    pub fn lrcred(artist: &str, title: &str, seconds: f64) -> Result<Option<String>> {
+        let reply = lrcred_get(&format!("https://lrc.red/search.json?q={}", enc(&format!("{artist} {title}"))))?;
+        let hits = array(&JsonObject::Parse(&reply)?, "hits")?;
+        // сначала тексты, набранные людьми, потом самая близкая длительность
+        let mut best: Option<(bool, f64, String)> = None;
+        for i in 0..hits.Size()? {
+            let o = hits.GetObjectAt(i)?;
+            let off = (number(&o, "duration") - seconds).abs();
+            let isrc = text(&o, "isrc");
+            if off > 3.0 || isrc.len() != 12 || !isrc.bytes().all(|b| b.is_ascii_alphanumeric())
+                || !matching::same_song(artist, title, &text(&o, "artist"), &text(&o, "title")) { continue; }
+            let model = o.GetNamedBoolean(&HSTRING::from("byModel")).unwrap_or(false);
+            if best.as_ref().is_none_or(|b| (model, off) < (b.0, b.1)) { best = Some((model, off, isrc)); }
+        }
+        let Some((_, _, isrc)) = best else { return Ok(None) };
+        let ttml = lrcred_get(&format!("https://lrc.red/s/{isrc}.ttml"))?.to_string_lossy();
+        // условие сервиса: ссылка на источник рядом с текстом
+        Ok(matching::ttml(&ttml).and_then(|t| matching::synced(&t)).map(|t| format!("{t}\nLyrics from lrc.red (lrc.red/s/{isrc})")))
     }
 
     pub fn netease(artist: &str, title: &str, seconds: f64) -> Result<Option<String>> {
@@ -141,7 +170,7 @@ fn failed(e: impl std::fmt::Display) -> String { format!("Ошибка сети:
 pub fn synced_lyrics(artist: &str, title: &str, seconds: f64) -> Result<String, String> {
     let mut error = None;
     let mut answered = false;
-    for source in [web::lyrics, web::unison, web::kugou, web::netease] {
+    for source in [web::lyrics, web::unison, web::lrcred, web::kugou, web::netease] {
         match source(artist, title, seconds) {
             Ok(Some(text)) => return Ok(text),
             Ok(None) => answered = true,
