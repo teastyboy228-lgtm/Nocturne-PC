@@ -6,6 +6,7 @@ mod auto;
 mod genres;
 mod edges;
 mod bulk;
+mod daily;
 mod devices;
 mod home;
 mod index;

@@ -4,7 +4,7 @@ use lofty::{config::ParseOptions, file::AudioFile, probe::Probe};
 use std::{collections::HashMap, sync::atomic::{AtomicBool, Ordering}};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-const FILES: [&str; 6] = ["favorites.txt", "history.txt", "ratings.txt", "stats.txt", "genres_found.txt", "session.txt"];
+const FILES: [&str; 8] = ["favorites.txt", "history.txt", "ratings.txt", "stats.txt", "genres_found.txt", "session.txt", "daymix.txt", "weekmix.txt"];
 
 fn status(text: String) {
     with(|s| if let Some(w) = &s.window { w.set_transfer_status(text.into()); });

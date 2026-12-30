@@ -1,4 +1,4 @@
-//! Полки главной страницы. Ключи: t:файл, p:плейлист, a:папка|альбом, m:номер микса.
+//! Полки главной страницы. Ключи: t:файл, p:плейлист, a:папка|альбом, m:номер микса, d:day|week.
 use crate::{library, system, tags};
 use std::{collections::{hash_map::DefaultHasher, HashMap}, hash::{Hash, Hasher}, path::{Path, PathBuf}};
 
@@ -44,6 +44,7 @@ pub fn tracks(key: &str) -> Vec<PathBuf> {
     match kind {
         "t" => Some(PathBuf::from(rest)).filter(|p| p.is_file()).into_iter().collect(),
         "p" => library::tracks(rest),
+        "d" => crate::daily::tracks(rest),
         "a" => rest.split_once('|').map_or_else(Vec::new, |(dir, album)| {
             library::tracks(&format!("dir:{dir}")).into_iter().filter(|p| tags::fields(p)[2] == album).collect()
         }),

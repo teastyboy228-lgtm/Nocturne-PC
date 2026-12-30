@@ -180,6 +180,7 @@ pub(crate) fn forget_covers(path: Option<&Path>) {
 pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
     let (kind, rest) = key.split_once(':')?;
     let badge = match kind {
+        "d" => if rest == "week" { "Неделя".into() } else { "День".into() },
         "m" => match rest.parse::<usize>() { Ok(0) => "Супермикс".into(), Ok(i) => format!("Мой микс {i:02}"), Err(_) => String::new() },
         _ => String::new(),
     };
@@ -188,6 +189,8 @@ pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
         _ => {
             let first = home::tracks(&key).first()?.clone();
             match kind {
+                "d" if rest == "week" => ("Микс недели".into(), "Давно не звучало".into(), first),
+                "d" => ("Микс дня".into(), "Любимое и похожее".into(), first),
                 "p" => (source_title(rest), "Плейлист".into(), first),
                 "a" => (rest.split_once('|')?.1.into(), "Альбом".into(), first),
                 _ => (stem(&first).into(), "Трек".into(), first),
@@ -206,7 +209,8 @@ pub(crate) fn show_home(s: &mut State) {
     }
     let Some(w) = &s.window else { return };
     let cards = |keys: Vec<String>| model(keys.into_iter().filter_map(|k| card(k, &s.mixes)).collect());
-    w.set_mixes(cards((0..s.mixes.len()).map(|i| format!("m:{i}")).collect()));
+    let daily = ["d:day".to_string(), "d:week".to_string()];
+    w.set_mixes(cards(daily.into_iter().chain((0..s.mixes.len()).map(|i| format!("m:{i}"))).collect()));
     w.set_again(cards(home::again()));
     w.set_stale(cards(s.stale.iter().map(|p| format!("t:{}", p.display())).collect()));
     w.set_lists(cards(library::playlists().iter().filter_map(|n| Some(format!("p:{}", library::playlist_file(n)?))).collect()));
