@@ -2,12 +2,20 @@
 
 mod fx;
 mod ab;
+mod auto;
+mod genres;
+mod edges;
+mod bulk;
+mod devices;
 mod home;
 mod index;
 mod library;
 mod lyrics;
+mod matching;
 mod media;
 mod online;
+mod personal;
+mod phone;
 mod playback;
 mod queue;
 mod sleep;
@@ -16,6 +24,7 @@ mod stretch;
 mod views;
 mod system;
 mod tags;
+mod transfer;
 
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use rodio::{cpal, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -41,7 +50,9 @@ struct State {
     order: Vec<usize>,        // порядок проигрывания
     shuffle: bool,
     repeat: u8,               // 0 нет, 1 очередь, 2 трек
-    next: Option<(usize, Duration)>, // уже добавлен в плеер для gapless
+    next: Option<Queued>, // уже добавлен в плеер для gapless
+    tail: Duration,       // сколько тишины отрезано в конце текущего
+    fade_out: fx::FadeOut, // затухание текущего трека
     query: String,
     offset: Duration,     // с какого места запущен текущий трек
     watch: (Duration, u8), // контроль: идёт ли позиция
@@ -106,6 +117,16 @@ fn show() {
         w.on_lib(lib);
         w.on_sound(sound);
         w.on_save_tags(save_tags);
+        w.on_bulk(bulk::action);
+        w.on_backup_save(transfer::save);
+        w.on_backup_load(transfer::load);
+        w.on_auto_set(auto::set);
+        auto::start();
+        w.on_device_set(devices::set);
+        w.on_device_menu_set(devices::menu);
+        w.on_device_pick(devices::pick);
+        w.on_personal_set(personal::set);
+        personal::apply(&w);
         w.on_lyric_click(lyric_click);
         w.on_find_lyrics(find_lyrics);
         w.on_expand(expand);
@@ -265,6 +286,7 @@ fn main() -> Result<(), slint::PlatformError> {
         Some(path) => open(path),
         None => restore(),
     }
+    devices::start();
     slint::run_event_loop_until_quit()?;
     drop(tray);
     shutdown()

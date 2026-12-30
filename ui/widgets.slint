@@ -1,6 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { Th } from "theme.slint";
 
+export struct ShelfRow { id: int, on: bool }
+export struct Pick { name: string, note: string, on: bool }
 export struct Row { name: string, id: int }
 export struct Item { name: string, key: string }
 export struct Card { name: string, sub: string, cover: image, key: string, badge: string }

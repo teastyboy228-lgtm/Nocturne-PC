@@ -29,10 +29,35 @@ pub(crate) fn open_queue(path: PathBuf) {
     });
 }
 
+pub(crate) struct Queued { pub(crate) index: usize, total: Duration, lead: Duration, tail: Duration, fade_out: fx::FadeOut }
+
+/// Открытый трек, готовый к постановке в плеер.
+struct Opened { source: Box<dyn Source + Send>, total: Duration, lead: Duration, tail: Duration, fade_out: fx::FadeOut }
+
+/// `resume` — позиция, с которой продолжать; без неё тишина в начале пропускается.
+fn prepare(path: &Path, set: fx::Sound, resume: Option<Duration>) -> Result<Opened, String> {
+    let file = File::open(path).map_err(|e| format!("Не открывается файл: {e}"))?;
+    let mut source = Decoder::try_from(file).map_err(|e| format!("Не декодируется: {e}"))?;
+    let total = source.total_duration().unwrap_or_default();
+    let edges = if set.skip { edges::get(path) } else { None }.unwrap_or_default();
+    if set.skip || set.smart { edges::request(path); }
+    let tail = Duration::from_millis(edges.silence).min(total);
+    let from = resume.unwrap_or(Duration::from_millis(edges.lead));
+    let lead = if !from.is_zero() && source.try_seek(from).is_ok() { from } else { Duration::ZERO };
+    let end = (!tail.is_zero()).then(|| total - tail);
+    let fade_out = fx::FadeOut::default();
+    let source = Box::new(fx::wrap(source, path, set, lead, end, fade_out.clone()));
+    Ok(Opened { source, total, lead, tail, fade_out })
+}
+
 pub(crate) fn load(s: &mut State) -> Result<(), String> {
     let Some(path) = s.files.get(s.index) else { return Ok(()) };
     if s.audio.is_none() {
-        let sink = DeviceSinkBuilder::from_default_device()
+        let builder = match devices::chosen() {
+            Some(device) => DeviceSinkBuilder::from_device(device),
+            None => DeviceSinkBuilder::from_default_device(),
+        };
+        let sink = builder
             .and_then(|b| b.with_error_callback(|e: cpal::Error| {
                 log(&format!("вывод: {:?} {e}", e.kind()));
                 if matches!(e.kind(), cpal::ErrorKind::StreamInvalidated | cpal::ErrorKind::DeviceNotAvailable) {
@@ -51,13 +76,9 @@ pub(crate) fn load(s: &mut State) -> Result<(), String> {
     s.fading = None;
     s.offset = Duration::ZERO;
     s.watch = Default::default();
-    let file = File::open(path).map_err(|e| format!("Не открывается файл: {e}"))?;
-    let mut source = Decoder::try_from(file).map_err(|e| format!("Не декодируется: {e}"))?;
-    s.total = source.total_duration().unwrap_or_default();
-    if let Some(at) = s.resume.take() {
-        if source.try_seek(at).is_ok() { s.offset = at; }
-    }
-    player.append(fx::wrap(source, path, s.sound, s.offset, s.total));
+    let opened = prepare(path, s.sound, s.resume.take())?;
+    (s.total, s.offset, s.tail, s.fade_out) = (opened.total, opened.lead, opened.tail, opened.fade_out);
+    player.append(opened.source);
     player.play();
     s.info = tags::read(path);
     if let Some(w) = &s.window { w.set_cover(tags::cover(path)); }
@@ -94,17 +115,30 @@ pub(crate) fn is_audio(p: &Path) -> bool {
 pub(crate) fn reorder(s: &mut State) {
     s.order = (0..s.files.len()).collect();
     if !s.shuffle || s.order.len() < 2 { return; }
-    // взвешенный случайный порядок: избранное раньше, недавно слушанное позже
-    let (stats, now) = (library::stats(), library::now());
+    // взвешенный случайный порядок: оценки, избранное, давность, новизна
+    let (stats, rated, now) = (library::stats(), smart::ratings(), library::now());
     let mut r = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
     let keys: Vec<f64> = s.files.iter().map(|p| {
         r ^= r << 13; r ^= r >> 7; r ^= r << 17;
-        let mut w = if s.favs.contains(p) { 3.0 } else { 1.0 };
-        if stats.get(p).is_some_and(|v| now.saturating_sub(v.1) < 86_400) { w *= 0.2; }
+        let mut w = match rated.get(p) { Some(5) => 2.0, Some(4) => 1.5, Some(2) => 0.5, Some(1) => 0.2, _ => 1.0 };
+        if s.favs.contains(p) { w *= 2.0; }
+        // только что звучавшее отдыхает, давно забытое поднимается
+        if let Some(v) = stats.get(p) {
+            w *= match now.saturating_sub(v.1) { 0..21_600 => 0.25, 21_600..172_800 => 0.6, 2_592_001.. => 1.3, _ => 1.0 };
+        }
+        let age = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(u64::MAX, |d| d.as_secs() / 86_400);
+        w *= match age { 0..14 => 1.5, 14..60 => 1.2, _ => 1.0 };
         ((r % 1_000_000 + 1) as f64 / 1_000_001.0).powf(1.0 / w)
     }).collect();
     s.order.sort_by(|&a, &b| keys[b].total_cmp(&keys[a]));
     if let Some(at) = s.order.iter().position(|&i| i == s.index) { s.order.swap(0, at); }
+    let known = index::artists_genres();
+    let artists: Vec<String> = s.files.iter().map(|p| {
+        let tagged = known.get(p).map(|v| v.0.clone()).filter(|a| !a.is_empty());
+        let name = tagged.unwrap_or_else(|| stem(p).split_once(" - ").map_or_else(String::new, |v| v.0.into()));
+        matching::main_artist(&name)
+    }).collect();
+    matching::spread(&mut s.order, &artists);
 }
 
 pub(crate) fn neighbor(s: &State, delta: isize) -> Option<usize> {
@@ -136,41 +170,51 @@ pub(crate) fn gapless(s: &mut State) {
     if ab::looping(s) { return; }
     if s.sound.fade > 0 { return crossfade(s); }
     let Some((_, player)) = &s.audio else { return };
-    if let Some((i, total)) = s.next {
+    if s.next.is_some() {
         if player.len() < 2 {
-            s.next = None;
-            s.index = i;
-            s.total = total;
-            s.offset = Duration::ZERO;
-            s.info = tags::read(&s.files[i]);
-            if let Some(w) = &s.window { w.set_cover(tags::cover(&s.files[i])); }
+            let q = s.next.take().unwrap();
+            (s.index, s.total, s.offset, s.tail, s.fade_out) = (q.index, q.total, q.lead, q.tail, q.fade_out);
+            let path = &s.files[s.index];
+            s.info = tags::read(path);
+            if let Some(w) = &s.window { w.set_cover(tags::cover(path)); }
+            library::remember(path);
             save_session(s);
-            library::remember(&s.files[i]);
         }
-    } else if player.len() == 1 && !s.total.is_zero() && s.total.saturating_sub(position(s)) < Duration::from_secs(5) {
+    } else if player.len() == 1 && !s.total.is_zero() && remaining(s) < Duration::from_secs(5) {
         let Some(i) = auto_next(s) else { return };
-        let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
-        s.next = Some((i, source.total_duration().unwrap_or_default()));
-        let total = source.total_duration().unwrap_or_default();
-        player.append(fx::wrap(source, &s.files[i], s.sound, Duration::ZERO, total));
+        let Ok(o) = prepare(&s.files[i], s.sound, None) else { return };
+        player.append(o.source);
+        s.next = Some(Queued { index: i, total: o.total, lead: o.lead, tail: o.tail, fade_out: o.fade_out });
     }
+}
+
+/// Сколько осталось до конца слышимой части.
+fn remaining(s: &State) -> Duration {
+    s.total.saturating_sub(s.tail).saturating_sub(position(s))
 }
 
 /// Следующий трек запускается вторым плеером, пока текущий затухает.
 pub(crate) fn crossfade(s: &mut State) {
-    let fade = Duration::from_secs(s.sound.fade as u64).mul_f64(s.sound.rate());
-    if s.total <= fade * 2 || s.total.saturating_sub(position(s)) > fade { return; }
     let Some(i) = auto_next(s) else { return };
-    let Some(source) = File::open(&s.files[i]).ok().and_then(|f| Decoder::try_from(f).ok()) else { return };
-    let total = source.total_duration().unwrap_or_default();
+    let mut ms = s.sound.fade as u64 * 1000;
+    if s.sound.smart {
+        let measured = |i: usize| s.files.get(i).and_then(|p| edges::get(p));
+        ms = edges::smart_fade(ms, measured(s.index), measured(i));
+    }
+    // совсем короткое затухание (трек обрывается сам) оставляем обрывом без наложения
+    let ms = ms.max(100);
+    let fade = Duration::from_millis(ms).mul_f64(s.sound.rate());
+    let left = remaining(s);
+    if s.total <= fade * 2 || left > fade { return; }
+    let Ok(o) = prepare(&s.files[i], s.sound, None) else { return };
     let Some((sink, player)) = &mut s.audio else { return };
     let new = Player::connect_new(sink.mixer());
     new.set_volume(gain(s.volume));
-    new.append(fx::wrap(source, &s.files[i], s.sound, Duration::ZERO, total).fade_in(Duration::from_secs(s.sound.fade as u64)));
+    new.append(o.source.fade_in(Duration::from_millis(ms)));
+    // уходящий трек затухает ровно за то, что ему осталось
+    s.fade_out.store((left.div_f64(s.sound.rate()).as_millis() as u32).max(1), Ordering::Relaxed);
     s.fading = Some(std::mem::replace(player, new));
-    s.index = i;
-    s.total = total;
-    s.offset = Duration::ZERO;
+    (s.index, s.total, s.offset, s.tail, s.fade_out) = (i, o.total, o.lead, o.tail, o.fade_out);
     s.info = tags::read(&s.files[i]);
     if let Some(w) = &s.window { w.set_cover(tags::cover(&s.files[i])); }
     library::remember(&s.files[i]);
@@ -205,6 +249,8 @@ pub(crate) fn sound(key: slint::SharedString, v: i32) {
         match key.as_str() {
             "eq" => s.sound.eq = v,
             "fade" => s.sound.fade = v,
+            "skip" => s.sound.skip = v == 1,
+            "smart" => s.sound.smart = v == 1,
             _ => s.sound.rg = v == 1,
         }
         fx::save(s.sound);
@@ -317,6 +363,12 @@ pub(crate) fn tick() {
     with(|s| if position(s).as_secs() % 10 == 0 { save_session(s) });
     if DEVICE_LOST.swap(false, Ordering::Relaxed) | with(stalled) { return reopen(); }
     with(gapless);
+    auto::lyrics_tick();
+    // края следующего трека измеряем заранее
+    with(|s| {
+        if !(s.sound.skip || s.sound.smart) || !is_playing(s) { return; }
+        if let Some(p) = auto_next(s).and_then(|i| s.files.get(i)) { edges::request(p); }
+    });
     // прослушиванием считаются 30 секунд или половина трека
     with(|s| {
         let need = (s.total / 2).min(Duration::from_secs(30));

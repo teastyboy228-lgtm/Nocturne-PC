@@ -1,6 +1,6 @@
 //! Теги всей библиотеки для разделов «Исполнители», «Альбомы», «Жанры».
 //! Кэш лежит в index.txt, перечитываются только новые и изменённые файлы.
-use crate::{library, system};
+use crate::{auto, genres, library, system};
 use lofty::{config::ParseOptions, file::TaggedFileExt, probe::Probe, tag::{Accessor, ItemKey}};
 use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}}};
 
@@ -58,6 +58,11 @@ fn cached() -> Vec<Entry> {
             })
         }).collect()
     }).clone()
+}
+
+fn save(all: &[Entry]) {
+    system::write("index.txt", all.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        e.modified, e.disk, e.track, e.artist, e.owner, e.album, e.genre, e.path.display())).collect());
 }
 
 fn read(path: PathBuf, modified: u64) -> Entry {
@@ -125,8 +130,7 @@ pub fn refresh(done: fn(), progress: fn()) {
         let new: Vec<Entry> = kept.into_iter().map(|e| e.1).collect();
         let changed = new != old;
         if changed {
-            system::write("index.txt", new.iter().map(|e| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                e.modified, e.disk, e.track, e.artist, e.owner, e.album, e.genre, e.path.display())).collect());
+            save(&new);
             *CACHE.lock().unwrap() = Some(new);
         }
         SCANNING.store(false, Ordering::Relaxed);
@@ -136,19 +140,35 @@ pub fn refresh(done: fn(), progress: fn()) {
     });
 }
 
+/// Теги этих файлов изменены, а дата файла прежняя: перечитать при следующей сверке.
+pub fn invalidate(paths: &[PathBuf]) {
+    let mut all = cached();
+    for e in all.iter_mut().filter(|e| paths.contains(&e.path)) { e.modified = 0; }
+    save(&all);
+    *CACHE.lock().unwrap() = Some(all);
+}
+
 /// Путь -> (исполнитель, жанр) для правил умных плейлистов.
 pub fn artists_genres() -> HashMap<PathBuf, (String, String)> {
-    cached().into_iter().map(|e| (e.path, (e.artist, e.genre))).collect()
+    let found = auto::found();
+    cached().into_iter().map(|e| {
+        let genre = if e.genre.is_empty() { found.get(&e.path).cloned().unwrap_or_default() } else { e.genre };
+        (e.path, (e.artist, genre))
+    }).collect()
 }
 
 pub fn groups(view: &str) -> Vec<Group> {
     let kind = section(view);
     // ключ сортировки без учёта регистра и ключ, различающий альбомы
     let mut map: BTreeMap<(String, String), (String, String, Vec<Entry>)> = BTreeMap::new();
+    let (found, level) = (auto::found(), auto::load().level);
     for e in cached() {
         let (name, owner) = match kind {
             "artists" => (e.artist.clone(), String::new()),
-            "genres" => (e.genre.clone(), String::new()),
+            "genres" => {
+                let raw = if e.genre.is_empty() { found.get(&e.path).map_or("", String::as_str) } else { &e.genre };
+                (genres::label(raw, level), String::new())
+            }
             "albums" if !e.album.is_empty() => {
                 // без «исполнителя альбома» одноимённые альбомы различаем по папке
                 let owner = if e.owner.is_empty() { e.path.parent().unwrap_or(&e.path).display().to_string() } else { e.owner.clone() };

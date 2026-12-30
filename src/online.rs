@@ -1,11 +1,14 @@
-//! Обращения в интернет, только по кнопке: тексты из LRCLIB, теги и обложки из iTunes.
+//! Обращения в интернет, только по кнопке: тексты из LRCLIB, Unison, NetEase и KuGou, теги и обложки из iTunes.
 //! Используется HTTP-клиент самой Windows.
 
 pub struct Found { pub title: String, pub artist: String, pub album: String, pub cover: Option<Vec<u8>> }
 
+pub struct Details { pub album: String, pub genre: String, pub year: String }
+
 #[cfg(windows)]
 mod web {
-    use super::Found;
+    use super::{Details, Found};
+    use crate::matching;
     use windows::{core::{Result, HSTRING}, Data::Json::{JsonArray, JsonObject, JsonValueType}, Foundation::Uri, Storage::Streams::DataReader, Web::Http::HttpClient};
 
     fn enc(t: &str) -> String {
@@ -41,6 +44,74 @@ mod web {
         Ok(None)
     }
 
+    fn get(url: &str) -> Result<JsonObject> {
+        JsonObject::Parse(&client()?.GetStringAsync(&uri(url)?)?.join()?)
+    }
+
+    fn number(o: &JsonObject, key: &str) -> f64 {
+        o.GetNamedNumber(&HSTRING::from(key)).unwrap_or(0.0)
+    }
+
+    fn array(o: &JsonObject, key: &str) -> Result<JsonArray> { o.GetNamedArray(&HSTRING::from(key)) }
+
+    pub fn unison(artist: &str, title: &str, seconds: f64) -> Result<Option<String>> {
+        let url = format!("https://unison.betterlyrics.org/lyrics?song={}&artist={}&duration={}", enc(title), enc(artist), seconds.round() as u64);
+        let Ok(reply) = get(&url) else { return Ok(None) }; // «не найдено» приходит ошибкой HTTP
+        if !reply.GetNamedBoolean(&HSTRING::from("success")).unwrap_or(false) { return Ok(None); }
+        let data = reply.GetNamedObject(&HSTRING::from("data"))?;
+        let raw = text(&data, "lyrics");
+        let lrc = if text(&data, "format") == "ttml" { matching::ttml(&raw) } else { Some(raw) };
+        // сервис просит указывать источник рядом с текстом
+        Ok(lrc.and_then(|t| matching::synced(&t)).map(|t| format!("{t}\nLyrics from Unison (unison.betterlyrics.org)")))
+    }
+
+    pub fn netease(artist: &str, title: &str, seconds: f64) -> Result<Option<String>> {
+        let url = format!("https://music.163.com/api/search/get?type=1&limit=10&s={}", enc(&format!("{artist} {title}")));
+        let songs = array(&get(&url)?.GetNamedObject(&HSTRING::from("result"))?, "songs")?;
+        for i in 0..songs.Size()? {
+            let song = songs.GetObjectAt(i)?;
+            let people = array(&song, "artists")?;
+            let mut names = String::new();
+            for j in 0..people.Size()? { names += &format!("{} ", text(&people.GetObjectAt(j)?, "name")); }
+            if !matching::same_song(artist, title, &names, &text(&song, "name")) || (number(&song, "duration") / 1000.0 - seconds).abs() > 3.0 { continue; }
+            let reply = get(&format!("https://music.163.com/api/song/lyric?lv=1&id={}", number(&song, "id") as u64))?;
+            let lrc = reply.GetNamedObject(&HSTRING::from("lrc"))?;
+            if let Some(found) = matching::synced(&text(&lrc, "lyric")) { return Ok(Some(found)); }
+        }
+        Ok(None)
+    }
+
+    pub fn kugou(artist: &str, title: &str, seconds: f64) -> Result<Option<String>> {
+        let url = format!("https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword={}&duration={}",
+            enc(&format!("{artist} {title}")), (seconds * 1000.0) as u64);
+        let list = array(&get(&url)?, "candidates")?;
+        for i in 0..list.Size()? {
+            let o = list.GetObjectAt(i)?;
+            if !matching::same_song(artist, title, &text(&o, "singer"), &text(&o, "song")) || (number(&o, "duration") / 1000.0 - seconds).abs() > 3.0 { continue; }
+            let reply = get(&format!("https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8&id={}&accesskey={}",
+                enc(&text(&o, "id")), enc(&text(&o, "accesskey"))))?;
+            let decoded = String::from_utf8_lossy(&matching::base64(&text(&reply, "content"))).into_owned();
+            if let Some(found) = matching::synced(&decoded) { return Ok(Some(found)); }
+        }
+        Ok(None)
+    }
+
+    pub fn details(artist: &str, title: &str, seconds: f64) -> Result<Option<Details>> {
+        // русские записи чаще есть в российском каталоге
+        let cyrillic = artist.chars().chain(title.chars()).any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c)));
+        let url = format!("https://itunes.apple.com/search?entity=song&limit=15&country={}&term={}",
+            if cyrillic { "ru" } else { "us" }, enc(&format!("{artist} {title}")));
+        let list = array(&get(&url)?, "results")?;
+        for i in 0..list.Size()? {
+            let o = list.GetObjectAt(i)?;
+            if (number(&o, "trackTimeMillis") / 1000.0 - seconds).abs() > 5.0
+                || !matching::same_song(artist, title, &text(&o, "artistName"), &text(&o, "trackName")) { continue; }
+            let year = text(&o, "releaseDate").chars().take(4).collect();
+            return Ok(Some(Details { album: text(&o, "collectionName"), genre: text(&o, "primaryGenreName"), year }));
+        }
+        Ok(None)
+    }
+
     fn download(url: &str) -> Result<Vec<u8>> {
         let buffer = client()?.GetBufferAsync(&uri(url)?)?.join()?;
         let mut bytes = vec![0; buffer.Length()? as usize];
@@ -65,10 +136,31 @@ mod web {
 
 fn failed(e: impl std::fmt::Display) -> String { format!("Ошибка сети: {e}") }
 
+/// Источники по очереди: сбой или пустой ответ одного не мешает остальным.
 #[cfg(windows)]
 pub fn synced_lyrics(artist: &str, title: &str, seconds: f64) -> Result<String, String> {
-    web::lyrics(artist, title, seconds).map_err(failed)?.ok_or_else(|| "Синхронный текст не найден".into())
+    let mut error = None;
+    let mut answered = false;
+    for source in [web::lyrics, web::unison, web::kugou, web::netease] {
+        match source(artist, title, seconds) {
+            Ok(Some(text)) => return Ok(text),
+            Ok(None) => answered = true,
+            Err(e) => error = Some(e),
+        }
+    }
+    match error {
+        Some(e) if !answered => Err(failed(e)),
+        _ => Err("Синхронный текст не найден".into()),
+    }
 }
+
+#[cfg(windows)]
+pub fn find_details(artist: &str, title: &str, seconds: f64) -> Result<Option<Details>, String> {
+    web::details(artist, title, seconds).map_err(failed)
+}
+
+#[cfg(not(windows))]
+pub fn find_details(_: &str, _: &str, _: f64) -> Result<Option<Details>, String> { Err(failed("только Windows")) }
 
 #[cfg(windows)]
 pub fn find_tags(query: &str, seconds: f64) -> Result<Found, String> {

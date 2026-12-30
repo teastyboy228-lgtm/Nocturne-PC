@@ -15,6 +15,7 @@ pub(crate) fn source_title(key: &str) -> String {
         "look" => "Оформление".into(),
         "sound" => "Звук".into(),
         "tags" => "Теги трека".into(),
+        "bulk" => "Теги списка".into(),
         "lyr" => "Текст песни".into(),
         "stat" => "Статистика".into(),
         "top" => "Часто слушаю".into(),
@@ -135,7 +136,7 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "bulk" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
@@ -368,6 +369,7 @@ pub(crate) fn toggle_compact() {
         s.compact = !s.compact;
         let Some(w) = &s.window else { return };
         w.set_compact(s.compact);
+        w.set_device_menu(false);
         let (width, height) = if s.compact { (780.0, 96.0) } else { (1200.0, 720.0) };
         // размер меняем после пересчёта ограничений окна
         Timer::single_shot(Duration::from_millis(50), move || with(|s| if let Some(w) = &s.window { set_size(w, width, height) }));
@@ -422,7 +424,7 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         // цвет нижней панели меняется вместе с треком
         let current = s.files.get(s.index).cloned();
         if s.tint_of != current {
-            w.set_tint(tint(&w.get_cover()));
+            set_tint(&w, &w.get_cover());
             s.tint_of = current;
         }
         w.set_volume(s.volume);
@@ -451,11 +453,17 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         w.set_o_click(s.opt.click);
         w.set_o_mini(s.opt.mini);
         w.set_o_auto(system::autostart());
+        let a = auto::load();
+        w.set_auto_genres(a.genres);
+        w.set_auto_lyrics(a.lyrics);
+        w.set_genre_level(a.level as i32);
         w.set_lyrics_dir(lyrics::folder().map_or_else(String::new, |d| d.display().to_string()).into());
         w.set_shuffle(s.shuffle);
         w.set_eq(s.sound.eq);
         w.set_rg(s.sound.rg);
         w.set_fade(s.sound.fade);
+        w.set_skip(s.sound.skip);
+        w.set_smart_fade(s.sound.smart);
         w.set_starred(s.files.get(s.index).is_some_and(|p| s.favs.contains(p)));
         w.set_source(source_title(&s.source).into());
         w.set_repeat(s.repeat as i32);
@@ -607,6 +615,14 @@ pub(crate) fn expand(tab: i32) {
     update();
 }
 
+/// Цвет фона по обложке и подобранный к нему акцент.
+fn set_tint(w: &Main, cover: &slint::Image) {
+    let color = tint(cover);
+    w.set_tint(color);
+    let (r, g, b) = personal::vivid(color.red(), color.green(), color.blue());
+    w.global::<Th>().set_cover(slint::Color::from_rgb_u8(r, g, b));
+}
+
 /// Цвет фона: средний по обложке, насыщенные пиксели весят больше.
 fn tint(image: &slint::Image) -> slint::Color {
     let Some(pixels) = image.to_rgba8() else { return slint::Color::from_rgb_u8(42, 33, 64) };
@@ -625,7 +641,9 @@ fn show_expanded(s: &mut State, w: &Main) {
     let path = s.files.get(s.index).cloned();
     if s.big_of != path {
         let small = path.as_deref().map_or_else(Default::default, cached_cover);
-        w.set_tint(tint(&small));
+        set_tint(w, &small);
+        let blur = personal::load().blur;
+        w.set_backdrop(if blur { personal::backdrop(&small) } else { Default::default() });
         w.set_big_cover(path.as_deref().map_or_else(Default::default, |p| tags::cover_sized(p, 600)));
         s.big_of = path;
     }

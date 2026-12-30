@@ -2695,6 +2695,7 @@ dependencies = [
  "lofty",
  "rfd",
  "rodio",
+ "serde_json",
  "slint",
  "slint-build",
  "trash",

@@ -2,10 +2,13 @@
 use crate::{stretch::Stretch, system};
 use lofty::{file::TaggedFileExt, tag::ItemKey};
 use rodio::{source::SeekError, ChannelCount, SampleRate, Source};
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::{Arc, atomic::{AtomicU32, Ordering}}, time::Duration};
 
 #[derive(Clone, Copy, Default)]
-pub struct Sound { pub eq: i32, pub rg: bool, pub fade: i32, pub speed: i32 }
+pub struct Sound { pub eq: i32, pub rg: bool, pub fade: i32, pub speed: i32, pub skip: bool, pub smart: bool }
+
+/// Команда «затухай за столько миллисекунд», 0 — играть обычно.
+pub type FadeOut = Arc<AtomicU32>;
 
 impl Sound {
     /// Во сколько раз быстрее обычного; 0 (не задано) считается обычной скоростью.
@@ -15,10 +18,10 @@ impl Sound {
 pub fn load() -> Sound {
     let t = system::read("sound.txt").unwrap_or_default();
     let mut v = t.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
-    Sound { eq: v.next().unwrap_or(0).clamp(0, 4), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10), speed: v.next().unwrap_or(100).clamp(50, 200) }
+    Sound { eq: v.next().unwrap_or(0).clamp(0, 4), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10), speed: v.next().unwrap_or(100).clamp(50, 200), skip: v.next() == Some(1), smart: v.next() == Some(1) }
 }
 
-pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {} {}", s.eq, s.rg as i32, s.fade, s.speed)); }
+pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {} {} {} {}", s.eq, s.rg as i32, s.fade, s.speed, s.skip as i32, s.smart as i32)); }
 
 const FREQ: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
 /// Выкл, бас, вокал, рок, верха (дБ по полосам).
@@ -26,7 +29,7 @@ const PRESETS: [[f32; 5]; 5] = [[0.0; 5], [6.0, 4.0, 0.0, 0.0, 0.0], [-2.0, 0.0,
 
 struct Band { c: [f32; 5], z: Vec<[f32; 2]> }
 
-pub struct Fx<S> { inner: S, bands: Vec<Band>, gain: f32, n: u64, fade_from: u64, fade_len: u64 }
+pub struct Fx<S> { inner: S, bands: Vec<Band>, gain: f32, n: u64, end: u64, out: FadeOut, rate: f64, fade_from: u64, fade_len: u64 }
 
 fn replay_gain(path: &Path) -> Option<f32> {
     let file = lofty::read_from_path(path).ok()?;
@@ -35,7 +38,8 @@ fn replay_gain(path: &Path) -> Option<f32> {
     Some(10f32.powf(db / 20.0).min(2.0))
 }
 
-pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total: Duration) -> Stretch<Fx<S>> {
+/// `end` — где обрезать (тишина в конце), `out` — сигнал на затухание для перехода.
+pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, end: Option<Duration>, out: FadeOut) -> Stretch<Fx<S>> {
     let sr = inner.sample_rate().get() as f32;
     let ch = inner.channels().get() as usize;
     let preset = PRESETS[set.eq as usize];
@@ -50,15 +54,15 @@ pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, total
         Band { c: [(1.0 + alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha * a) / a0, -2.0 * cos / a0, (1.0 - alpha / a) / a0], z: vec![[0.0; 2]; ch] }
     }).collect();
     let frames = |d: Duration| (d.as_secs_f64() * sr as f64) as u64;
-    let fade = Duration::from_secs(set.fade as u64).mul_f64(set.rate());
-    let (fade_from, fade_len) = if set.fade > 0 && total > fade * 2 { (frames(total - fade), frames(fade)) } else { (u64::MAX, 1) };
-    let fx = Fx { inner, bands, gain, n: frames(start) * ch as u64, fade_from, fade_len };
+    let end = end.map_or(u64::MAX, |d| frames(d) * ch as u64);
+    let fx = Fx { inner, bands, gain, n: frames(start) * ch as u64, end, out, rate: set.rate(), fade_from: u64::MAX, fade_len: 1 };
     Stretch::new(fx, (set.rate() * 100.0).round() as i32)
 }
 
 impl<S: Source> Iterator for Fx<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
+        if self.n >= self.end { return None; }
         let mut x = self.inner.next()? * self.gain;
         let ch = self.inner.channels().get() as u64;
         let i = (self.n % ch) as usize;
@@ -70,6 +74,14 @@ impl<S: Source> Iterator for Fx<S> {
             x = y;
         }
         let frame = self.n / ch;
+        // команду проверяем раз в кадр, пока затухание не началось
+        if i == 0 && self.fade_from == u64::MAX {
+            let ms = self.out.load(Ordering::Relaxed);
+            if ms > 0 {
+                self.fade_from = frame;
+                self.fade_len = (ms as f64 * self.rate / 1000.0 * self.inner.sample_rate().get() as f64).max(1.0) as u64;
+            }
+        }
         if frame >= self.fade_from {
             x *= (1.0 - (frame - self.fade_from) as f32 / self.fade_len as f32).max(0.0);
         }

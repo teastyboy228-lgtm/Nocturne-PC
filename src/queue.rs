@@ -69,14 +69,14 @@ pub(crate) fn act(action: slint::SharedString, from: i32, id: i32, arg: slint::S
 /// Правит очередь и следит за уже подготовленным следующим треком.
 fn edit(change: impl FnOnce(&mut State)) {
     with(|s| {
-        let prepared = s.next.and_then(|(i, _)| s.files.get(i).cloned());
+        let prepared = s.next.as_ref().and_then(|q| s.files.get(q.index).cloned());
         let before = (s.files.clone(), s.order.clone());
         change(s);
         if before == (s.files.clone(), s.order.clone()) { return; }
         if let Some(path) = prepared {
             let now = auto_next(s);
             if now.and_then(|i| s.files.get(i)) == Some(&path) {
-                if let (Some(i), Some(next)) = (now, &mut s.next) { next.0 = i; }
+                if let (Some(i), Some(next)) = (now, &mut s.next) { next.index = i; }
             } else if let Some(paused) = s.audio.as_ref().map(|(_, p)| p.is_paused()) {
                 // в плеере ждёт уже не тот трек: перезагружаем текущий с того же места
                 s.resume = Some(position(s));
