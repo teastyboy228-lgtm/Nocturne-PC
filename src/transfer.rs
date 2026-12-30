@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 const FORMAT: &str = "nocturne-pc-backup";
 // кэш тегов и страховочная копия в бэкап не входят
-const SKIP: [&str; 6] = ["index.txt", "edges.txt", "prints.txt", "before-restore.json", "autobackup.txt", "loudness.txt"];
+const SKIP: [&str; 7] = ["durations.txt", "index.txt", "edges.txt", "prints.txt", "before-restore.json", "autobackup.txt", "loudness.txt"];
 
 fn status(text: &str) {
     with(|s| if let Some(w) = &s.window { w.set_transfer_status(text.into()); });

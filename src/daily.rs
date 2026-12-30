@@ -79,6 +79,8 @@ pub fn tracks(kind: &str) -> Vec<PathBuf> {
     let mut lines = text.lines();
     if lines.next() == Some(period.to_string().as_str()) {
         let saved: Vec<PathBuf> = lines.map(PathBuf::from).filter(|p| p.is_file()).collect();
+        let mut saved = saved;
+        crate::hidden::filter(&mut saved);
         if !saved.is_empty() { return saved; }
     }
     let out = pick(&items(), weekly, period as u64, library::now());

@@ -117,6 +117,9 @@ export component Main inherits Window {
     callback backup-save();
     callback backup-load();
     callback relink();
+    in property <int> hidden-count;
+    in property <int> min-len;
+    in property <string> lib-summary;
     in property <bool> selecting;
     in property <int> picked;
     in property <[Pick]> pick-rows;
@@ -393,6 +396,7 @@ export component Main inherits Window {
                     HorizontalLayout { spacing: 6px; alignment: start;
                         Btn { text: "В избранное"; clicked => { select("fav", 0, ""); } }
                         Btn { text: "Теги"; clicked => { select("tags", 0, ""); } }
+                        Btn { text: "Скрыть"; clicked => { select("hide", 0, ""); } }
                         if in-playlist: Btn { text: "Убрать из плейлиста"; clicked => { select("unlist", 0, ""); } }
                     }
                     HorizontalLayout { spacing: 6px;
@@ -512,6 +516,7 @@ export component Main inherits Window {
                                 MenuItem { title: "До конца трека"; activated => { root.sleep(-1); } }
                             }
                             MenuItem { title: "Закрепить на главной"; activated => { lib("pin-track", ""); } }
+                            MenuItem { title: "Скрыть из библиотеки"; activated => { lib("hide-track", ""); } }
                             MenuItem { title: "Теги трека"; activated => { if expanded { expand(-1); } open-view("tags"); } }
                             MenuItem { title: "Найти синхронный текст"; activated => { expand(1); find-lyrics(); } }
                         }
@@ -699,6 +704,20 @@ export component Main inherits Window {
                             Btn { text: "Рядом с треками"; clicked => { pick-lyrics-dir(true); } }
                         }
                         Text { text: "Сюда сохраняются найденные тексты. Файлы .lrc рядом с треками тоже читаются."; color: Th.dim; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Управление библиотекой"; color: Th.text; font-weight: 700; }
+                        Text { text: "Скрытое не показывается и не попадает в миксы, файлы остаются на диске. Скрыто записей: " + hidden-count; color: Th.dim; font-size: 11px; wrap: word-wrap; }
+                        HorizontalLayout { spacing: 8px; alignment: start;
+                            Btn { text: "Скрыть папку…"; clicked => { lib("hide-folder", ""); } }
+                            Btn { text: "Вернуть всё"; clicked => { lib("unhide", ""); } }
+                            Btn { text: "Найти дубликаты"; clicked => { settings = -1; lib("dups", ""); } }
+                        }
+                        Text { text: "Не показывать треки короче"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for v in [{ n: "Все", s: 0, a: "0" }, { n: "30 с", s: 30, a: "30" }, { n: "1 мин", s: 60, a: "60" }, { n: "2 мин", s: 120, a: "120" }]:
+                                Btn { text: v.n; main: min-len == v.s; clicked => { lib("min-len", v.a); } }
+                        }
+                        HorizontalLayout { alignment: start; Btn { text: "Сводка по библиотеке"; clicked => { lib("summary", ""); } } }
+                        if lib-summary != "": Text { text: lib-summary; color: Th.text; wrap: word-wrap; }
                     } }
                     if settings == 7: Flickable { VerticalLayout { spacing: 10px; alignment: start;
                         Text { text: "Избранное, оценки, плейлисты, статистика и настройки. Сами музыкальные файлы в копию не входят."; color: Th.dim; wrap: word-wrap; }

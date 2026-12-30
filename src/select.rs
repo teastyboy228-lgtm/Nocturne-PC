@@ -112,6 +112,10 @@ pub fn action(what: slint::SharedString, index: i32, arg: slint::SharedString) {
                     });
                     start();
                 }
+                "hide" => {
+                    crate::hidden::add(&items);
+                    with(|s| { s.mixes.clear(); s.stale.clear(); if let Some(w) = &s.window { w.set_hidden_count(crate::hidden::count() as i32); } });
+                }
                 "next" => queue::add_many(&items, true),
                 "last" => queue::add_many(&items, false),
                 "fav" => with(|s| {

@@ -8,6 +8,7 @@ mod edges;
 mod bulk;
 mod daily;
 mod devices;
+mod hidden;
 mod home;
 mod index;
 mod library;
@@ -23,6 +24,7 @@ mod personal;
 mod phone;
 mod playback;
 mod relink;
+mod scan;
 mod select;
 mod queue;
 mod sleep;
@@ -134,6 +136,9 @@ fn show() {
         w.on_device_menu_set(devices::menu);
         w.on_device_pick(devices::pick);
         w.on_personal_set(personal::set);
+        w.set_hidden_count(hidden::count() as i32);
+        w.set_min_len(scan::min_len() as i32);
+        if scan::min_len() > 0 { scan::start(false); }
         w.on_relink(relink::start);
         w.on_select(select::action);
         w.on_source_toggle(words::toggle);

@@ -22,6 +22,7 @@ pub(crate) fn source_title(key: &str) -> String {
         "old" => "Давно не слушал".into(),
         "new" => "Новое".into(),
         "all" => "Все треки".into(),
+        "dups" => "Дубликаты".into(),
         "fav" => "Избранное".into(),
         "history" => "История".into(),
         k => Path::new(k.trim_start_matches("dir:")).file_stem().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
@@ -339,6 +340,23 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
                 library::save(&f, &items);
             });
         },
+        "hide-track" | "hide-folder" | "unhide" => {
+            match action.as_str() {
+                "hide-track" => if let Some(p) = with(|s| s.files.get(s.index).cloned()) { crate::hidden::add(&[p]); },
+                "hide-folder" => if let Some(dir) = rfd::FileDialog::new().pick_folder() { crate::hidden::add(&[dir]); },
+                _ => library::save("hidden.txt", &[]),
+            }
+            let view = with(|s| { s.mixes.clear(); s.stale.clear(); if let Some(w) = &s.window { w.set_hidden_count(crate::hidden::count() as i32); } s.view.clone() });
+            open_view(view);
+        }
+        "dups" => open_view("dups".into()),
+        "summary" => crate::scan::start(true),
+        "min-len" => {
+            let secs = arg.parse().unwrap_or(0);
+            crate::scan::set_min(secs);
+            let view = with(|s| { s.mixes.clear(); s.stale.clear(); if let Some(w) = &s.window { w.set_min_len(secs as i32); } s.view.clone() });
+            open_view(view);
+        }
         "pin-track" => {
             if let Some(p) = with(|s| s.files.get(s.index).cloned()) {
                 let key = format!("t:{}", p.display());

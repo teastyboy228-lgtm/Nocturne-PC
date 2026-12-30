@@ -28,16 +28,19 @@ pub fn tracks(key: &str) -> Vec<PathBuf> {
             for dir in list("folders.txt") { walk(&dir, &mut out); }
             out.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
             out.dedup();
+            crate::hidden::filter(&mut out);
             out
         }
         "fav" => list("favorites.txt"),
         "top" | "old" | "new" => mix(key),
         "history" => list("history.txt"),
+        "dups" => crate::hidden::duplicates(),
         k if k.starts_with("smart:") => crate::smart::tracks(&k[6..]),
         k if k.starts_with("artist:") || k.starts_with("album:") || k.starts_with("genre:") => crate::index::tracks(k),
         k if k.starts_with("dir:") => {
             let mut out = Vec::new();
             walk(Path::new(&k[4..]), &mut out);
+            crate::hidden::filter(&mut out);
             out.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
             out
         }
