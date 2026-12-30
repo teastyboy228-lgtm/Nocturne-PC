@@ -1,4 +1,4 @@
-import { ListView, LineEdit, Palette } from "std-widgets.slint";
+import { ListView, LineEdit, Palette, TextEdit } from "std-widgets.slint";
 import { Th, Group } from "theme.slint";
 import { ShelfRow, Pick, Row, Item, Card, Btn, Line, Icon, Slide, Shelf, Setting, Next, BarBtn, TrackMenu } from "widgets.slint";
 export { Th, ShelfRow, Pick, Row, Item, Card, Next, Group }
@@ -116,6 +116,30 @@ export component Main inherits Window {
     in property <string> transfer-status;
     callback backup-save();
     callback backup-load();
+    callback relink();
+    in property <bool> selecting;
+    in property <int> picked;
+    in property <[Pick]> pick-rows;
+    in property <int> sort-mode;
+    in property <bool> sort-reverse;
+    callback select(string, int, string);
+    callback playlist-export();
+    in property <[Pick]> sources;
+    callback source-toggle(int);
+    callback lyrics-all();
+    in property <string> bulk-lyrics-status;
+    in property <bool> bulk-lyrics-running;
+    in property <bool> paste-open;
+    in property <string> paste-title;
+    in-out property <string> paste-text;
+    callback paste(string, string);
+    callback loudness-all();
+    in property <string> loudness-status;
+    in property <bool> loudness-running;
+    callback playlist-import();
+    in property <int> backup-days;
+    in property <string> backup-folder;
+    callback backup-schedule(int);
     in property <bool> auto-genres;
     in property <bool> auto-lyrics;
     in property <int> genre-level;
@@ -345,7 +369,48 @@ export component Main inherits Window {
                         }
                     }
                 }
-                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "bulk" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: ListView {
+                if view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "bulk" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: Flickable {
+                    height: 34px; content-width: max(self.width, tools.preferred-width);
+                    tools := HorizontalLayout { spacing: 6px; alignment: start;
+                        Btn { text: selecting ? "Готово" : "Выбрать"; main: selecting; clicked => { select("mode", 0, ""); } }
+                        for label[i] in ["Как есть", "Название", "Исполнитель", "Новые", "Оценка", "Частые"]: Btn {
+                            text: label + (sort-mode == i && sort-reverse ? " ↑" : "");
+                            main: sort-mode == i;
+                            clicked => { select("sort", i, ""); }
+                        }
+                        if in-playlist: Btn { text: "Экспорт M3U"; clicked => { playlist-export(); } }
+                    }
+                }
+                if selecting && view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "bulk" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: VerticalLayout {
+                    spacing: 8px; vertical-stretch: 1;
+                    HorizontalLayout { spacing: 6px; alignment: start;
+                        Btn { text: "Все"; clicked => { select("all", 1, ""); } }
+                        Btn { text: "Снять"; clicked => { select("all", 0, ""); } }
+                        Btn { text: "Играть"; main: picked > 0; clicked => { select("play", 0, ""); } }
+                        Btn { text: "Следующими"; clicked => { select("next", 0, ""); } }
+                        Btn { text: "В конец"; clicked => { select("last", 0, ""); } }
+                    }
+                    HorizontalLayout { spacing: 6px; alignment: start;
+                        Btn { text: "В избранное"; clicked => { select("fav", 0, ""); } }
+                        Btn { text: "Теги"; clicked => { select("tags", 0, ""); } }
+                        if in-playlist: Btn { text: "Убрать из плейлиста"; clicked => { select("unlist", 0, ""); } }
+                    }
+                    HorizontalLayout { spacing: 6px;
+                        list-name := LineEdit { placeholder-text: "Плейлист: новый или существующий"; }
+                        Btn { text: "Добавить"; clicked => { select("list", 0, list-name.text); } }
+                    }
+                    Text { text: "Выбрано: " + picked; color: Th.dim; }
+                    ListView {
+                        for item[i] in pick-rows: Rectangle {
+                            height: 32px;
+                            Rectangle { x: 6px; y: 7px; width: 18px; height: 18px; border-radius: 4px; border-width: 1px; border-color: Th.dim; background: item.on ? Th.accent : transparent;
+                                if item.on: Text { text: "✓"; color: Th.on-accent; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; } }
+                            Text { x: 34px; width: parent.width - 40px; height: 100%; vertical-alignment: center; text: item.name; color: Th.text; overflow: elide; }
+                            TouchArea { clicked => { keys.focus(); select("toggle", i, ""); } }
+                        }
+                    }
+                }
+                if !selecting && view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "bulk" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: ListView {
                     for item in rows: TrackMenu {
                         height: 32px; playlists: root.playlists;
                         in-playlist: root.in-playlist;
@@ -390,7 +455,8 @@ export component Main inherits Window {
             property <color> fg: Th.light ? Th.text : #f4f1f8;
             property <color> sub: Th.light ? Th.dim : #f4f1f8a0;
             property <length> mid: self.width / 2;
-            property <length> reach: compact ? 112px : 140px; // половина ширины центральных кнопок
+            property <bool> tight: compact || self.width < 760px;
+            property <length> reach: tight ? 112px : 140px; // половина ширины центральных кнопок
             property <bool> show-time: compact || self.width >= 1100px;
 
             // полоса прогресса по верхнему краю
@@ -457,7 +523,7 @@ export component Main inherits Window {
 
             HorizontalLayout {
                 x: bar.mid - bar.reach; y: 20px; width: bar.reach * 2; height: 56px;
-                alignment: center; spacing: compact ? 8px : 22px;
+                alignment: center; spacing: bar.tight ? 8px : 22px;
                 VerticalLayout { alignment: center; BarBtn { on: shuffle; shape: "M 3 17 H 6 C 10 17 13 7 17 7 H 21 M 3 7 H 6 C 8 7 9.5 9 10.5 11 M 13.5 14 C 14.5 15.8 15.5 17 17 17 H 21 M 18 4 L 21 7 L 18 10 M 18 14 L 21 17 L 18 20"; clicked => { toggle-shuffle(); } } }
                 VerticalLayout { alignment: center; BarBtn { shape: "M 5 5 V 19 M 19 5 L 9 12 L 19 19 Z"; clicked => { prev(); } } }
                 VerticalLayout { alignment: center;
@@ -476,11 +542,13 @@ export component Main inherits Window {
 
             HorizontalLayout {
                 x: bar.mid + bar.reach + 12px; y: 20px; width: bar.mid - bar.reach - 26px; height: 56px;
-                alignment: end; spacing: 6px;
+                alignment: end; spacing: bar.tight ? 2px : 6px;
+                // в узком окне ползунок укорачивается, затем прячется
+                property <length> room: self.width - 230px;
                 if bar.show-time: Text { text: time; color: bar.sub; font-size: 12px; vertical-alignment: center; }
-                if !compact: VerticalLayout { alignment: center; Path { width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24; stroke: bar.fg; stroke-width: 1.5px; fill: transparent;
+                if !compact && self.room >= 40px: VerticalLayout { alignment: center; Path { width: 18px; height: 18px; viewbox-width: 24; viewbox-height: 24; stroke: bar.fg; stroke-width: 1.5px; fill: transparent;
                     commands: "M 3 9 H 7 L 12 5 V 19 L 7 15 H 3 Z M 16 9 C 17.5 10.5 17.5 13.5 16 15 M 18.5 6.5 C 21.5 9.5 21.5 14.5 18.5 17.5"; } }
-                if !compact: VerticalLayout { width: 92px; alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
+                if !compact && self.room >= 40px: VerticalLayout { width: min(92px, parent.room); alignment: center; Slide { value: volume; set(v) => { set-volume(v); } } }
                 if !compact: VerticalLayout { alignment: center; BarBtn { on: expanded && tab == 1; shape: "M 14 4 C 16 2 19 3 20 5 C 21 7 20 9 18.500 10 L 14 5.500 M 14 5.500 L 18.500 10 L 8 17 L 7 16 Z M 7.500 16.500 L 4 21"; clicked => { expand(1); } } }
                 if !compact: VerticalLayout { alignment: center; BarBtn { on: expanded ? tab == 0 : queue-open; shape: "M 3 6 H 16 M 3 12 H 12 M 3 18 H 10 M 20 8 V 17 M 20 8 L 16 9.500 M 20 17 C 20 19 15.500 20 15.500 17.500 C 15.500 15.500 19 15 20 17 Z"; clicked => { if expanded { expand(0); } else { queue-open = !queue-open; } } } }
                 VerticalLayout { alignment: center; BarBtn { on: device-menu; shape: "M 3 5 H 15 V 15 H 3 Z M 6 19 H 12 M 17 9 H 22 V 19 H 17 Z M 19.5 16 V 16.1"; clicked => { device-menu-set(!device-menu); } } }
@@ -513,6 +581,7 @@ export component Main inherits Window {
                         Btn { text: "Далее"; main: tab == 0; clicked => { expand(0); } }
                         Btn { text: "Текст"; main: tab == 1; clicked => { expand(1); } }
                         if tab == 1 && !synced: Btn { text: "Найти синхронный текст"; clicked => { find-lyrics(); } }
+                        if tab == 1: Btn { text: "Вставить свой"; clicked => { paste("open", ""); } }
                     }
                     if tab == 1 && lyric-status != "": Text { text: lyric-status; color: #ffffffb0; }
                     if tab == 0: ListView {
@@ -601,7 +670,10 @@ export component Main inherits Window {
                             for v in [0, 3, 6, 10]: Btn { text: v == 0 ? "Выкл" : v + " с"; main: fade == v; clicked => { sound("fade", v); } } }
                         Setting { title: "Умный переход"; info: "Длина кроссфейда по краям треков, не больше заданной"; on: smart-fade; clicked => { sound("smart", smart-fade ? 0 : 1); } }
                         Setting { title: "Пропускать тишину"; info: "В начале и конце трека"; on: skip; clicked => { sound("skip", skip ? 0 : 1); } }
-                        Setting { title: "ReplayGain"; info: "Выравнивать громкость по тегам трека"; on: rg; clicked => { sound("rg", rg ? 0 : 1); } }
+                        Setting { title: "ReplayGain"; info: "Выравнивать громкость по тегам или замеру"; on: rg; clicked => { sound("rg", rg ? 0 : 1); } }
+                        if rg: HorizontalLayout { alignment: start;
+                            Btn { text: loudness-running ? "Остановить замер" : "Измерить всю библиотеку"; main: loudness-running; clicked => { loudness-all(); } } }
+                        if rg && loudness-status != "": Text { text: loudness-status; color: Th.dim; font-size: 11px; }
                     } }
                     if settings == 4: VerticalLayout { spacing: 8px; alignment: start;
                         for line in ["Пробел: играть или пауза", "← →: перемотка на 5 секунд", "↑ ↓: громкость", "Esc: закрыть настройки", "Медиаклавиши работают и из трея"]:
@@ -611,6 +683,12 @@ export component Main inherits Window {
                         Setting { title: "Тексты автоматически"; info: "Искать для играющего трека"; on: auto-lyrics; clicked => { auto-set("lyrics", auto-lyrics ? 0 : 1); } }
                         Setting { title: "Жанры в фоне"; info: "Для треков без жанра; файлы не меняются"; on: auto-genres; clicked => { auto-set("genres", auto-genres ? 0 : 1); } }
                         if auto-status != "": Text { text: auto-status; color: Th.dim; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Источники текстов"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for src[i] in sources: Btn { text: src.name; main: src.on; clicked => { source-toggle(i); } } }
+                        HorizontalLayout { alignment: start;
+                            Btn { text: bulk-lyrics-running ? "Остановить поиск" : "Найти тексты для всей библиотеки"; main: bulk-lyrics-running; clicked => { lyrics-all(); } } }
+                        if bulk-lyrics-status != "": Text { text: bulk-lyrics-status; color: Th.dim; font-size: 11px; wrap: word-wrap; }
                         Text { text: "Группировка жанров"; color: Th.dim; }
                         HorizontalLayout { spacing: 6px; alignment: start;
                             for label[i] in ["Крупно", "Обычно", "Как найдено"]: Btn { text: label; main: genre-level == i; clicked => { auto-set("level", i); } } }
@@ -622,15 +700,25 @@ export component Main inherits Window {
                         }
                         Text { text: "Сюда сохраняются найденные тексты. Файлы .lrc рядом с треками тоже читаются."; color: Th.dim; font-size: 11px; wrap: word-wrap; }
                     } }
-                    if settings == 7: VerticalLayout { spacing: 10px; alignment: start;
+                    if settings == 7: Flickable { VerticalLayout { spacing: 10px; alignment: start;
                         Text { text: "Избранное, оценки, плейлисты, статистика и настройки. Сами музыкальные файлы в копию не входят."; color: Th.dim; wrap: word-wrap; }
                         HorizontalLayout { spacing: 8px; alignment: start;
                             Btn { text: "Сохранить копию…"; main: true; clicked => { backup-save(); } }
                             Btn { text: "Загрузить копию…"; clicked => { backup-load(); } }
                         }
                         Text { text: "С телефона: в мобильной версии сделайте резервную копию и загрузите этот файл здесь. Сначала добавьте на ПК папки с той же музыкой. Данные добавляются к имеющимся."; color: Th.dim; font-size: 11px; wrap: word-wrap; }
+                        HorizontalLayout { alignment: start; Btn { text: "Найти переехавшие треки"; clicked => { relink(); } } }
                         Text { text: transfer-status; color: Th.text; wrap: word-wrap; }
-                    }
+                        Text { text: "Автоматическая копия"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for o in [{ n: "Выключена", v: 0 }, { n: "Раз в день", v: 1 }, { n: "Раз в неделю", v: 7 }]: Btn { text: o.n; main: backup-days == o.v; clicked => { backup-schedule(o.v); } }
+                        }
+                        if backup-folder != "": HorizontalLayout { spacing: 8px;
+                            Text { text: backup-folder; color: Th.dim; font-size: 11px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                            Btn { text: "Другая папка"; clicked => { backup-schedule(-1); } }
+                        }
+                        HorizontalLayout { alignment: start; Btn { text: "Импорт плейлиста M3U…"; clicked => { playlist-import(); } } }
+                    } }
                     if settings == 5: VerticalLayout { spacing: 8px; alignment: start;
                         Text { text: "Nocturne для Windows"; color: Th.text; font-size: 18px; }
                         Text { text: "Лёгкий музыкальный плеер на Rust и Slint"; color: Th.dim; }
@@ -655,6 +743,25 @@ export component Main inherits Window {
                 Text { x: 10px; width: parent.width - 40px; height: 100%; vertical-alignment: center; text: d.name; color: Th.text; font-weight: d.on ? 700 : 400; overflow: elide; }
                 if d.on: Text { x: parent.width - 24px; height: 100%; vertical-alignment: center; text: "✓"; color: Th.accent; }
                 pick-area := TouchArea { mouse-cursor: pointer; clicked => { device-pick(i); keys.focus(); } }
+            }
+        }
+    }
+    // ручная вставка текста
+    if paste-open: Rectangle {
+        background: #000000b0;
+        TouchArea { }
+        Rectangle {
+            width: min(560px, parent.width - 40px); height: min(440px, parent.height - 40px);
+            background: Th.surface; border-radius: 14px;
+            VerticalLayout { padding: 18px; spacing: 10px;
+                Text { text: paste-title; color: Th.text; font-size: 16px; font-weight: 700; overflow: elide; }
+                Text { text: "Скопируйте текст на сайте и вставьте сюда: Ctrl+V"; color: Th.dim; font-size: 11px; }
+                TextEdit { vertical-stretch: 1; text <=> root.paste-text; }
+                HorizontalLayout { spacing: 8px; alignment: end;
+                    Btn { text: "Искать в браузере"; clicked => { paste("web", ""); } }
+                    Btn { text: "Отмена"; clicked => { paste("close", ""); keys.focus(); } }
+                    Btn { text: "Сохранить"; main: true; clicked => { paste("save", paste-text); keys.focus(); } }
+                }
             }
         }
     }

@@ -170,7 +170,11 @@ fn failed(e: impl std::fmt::Display) -> String { format!("Ошибка сети:
 pub fn synced_lyrics(artist: &str, title: &str, seconds: f64) -> Result<String, String> {
     let mut error = None;
     let mut answered = false;
-    for source in [web::lyrics, web::unison, web::lrcred, web::kugou, web::netease] {
+    // порядок тот же, что в words::SOURCES
+    let sources = [web::lyrics, web::unison, web::lrcred, web::kugou, web::netease];
+    let on = crate::words::enabled();
+    if !on.contains(&true) { return Err("Все источники текстов выключены".into()); }
+    for source in sources.into_iter().zip(on).filter(|v| v.1).map(|v| v.0) {
         match source(artist, title, seconds) {
             Ok(Some(text)) => return Ok(text),
             Ok(None) => answered = true,
@@ -179,7 +183,7 @@ pub fn synced_lyrics(artist: &str, title: &str, seconds: f64) -> Result<String, 
     }
     match error {
         Some(e) if !answered => Err(failed(e)),
-        _ => Err("Синхронный текст не найден".into()),
+        _ => Err(crate::words::NOT_FOUND.into()),
     }
 }
 

@@ -11,17 +11,24 @@ mod home;
 mod index;
 mod library;
 mod lyrics;
+mod loudness;
+mod m3u;
+mod measure;
 mod matching;
 mod media;
+mod moved;
 mod online;
 mod personal;
 mod phone;
 mod playback;
+mod relink;
+mod select;
 mod queue;
 mod sleep;
 mod smart;
 mod stretch;
 mod views;
+mod words;
 mod system;
 mod tags;
 mod transfer;
@@ -126,6 +133,17 @@ fn show() {
         w.on_device_menu_set(devices::menu);
         w.on_device_pick(devices::pick);
         w.on_personal_set(personal::set);
+        w.on_relink(relink::start);
+        w.on_select(select::action);
+        w.on_source_toggle(words::toggle);
+        w.on_lyrics_all(words::all);
+        w.on_paste(words::manual);
+        w.on_loudness_all(loudness::all);
+        words::show(&w);
+        w.on_playlist_export(transfer::export_playlist);
+        w.on_playlist_import(transfer::import_playlist);
+        w.on_backup_schedule(transfer::set_schedule);
+        transfer::show_schedule(&w);
         personal::apply(&w);
         w.on_lyric_click(lyric_click);
         w.on_find_lyrics(find_lyrics);
@@ -287,6 +305,8 @@ fn main() -> Result<(), slint::PlatformError> {
         None => restore(),
     }
     devices::start();
+    relink::start();
+    transfer::start_schedule();
     slint::run_event_loop_until_quit()?;
     drop(tray);
     shutdown()

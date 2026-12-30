@@ -41,6 +41,7 @@ fn prepare(path: &Path, set: fx::Sound, resume: Option<Duration>) -> Result<Open
     let total = source.total_duration().unwrap_or_default();
     let edges = if set.skip { edges::get(path) } else { None }.unwrap_or_default();
     if set.skip || set.smart { edges::request(path); }
+    if set.rg { loudness::request(path); }
     let tail = Duration::from_millis(edges.silence).min(total);
     let from = resume.unwrap_or(Duration::from_millis(edges.lead));
     let lead = if !from.is_zero() && source.try_seek(from).is_ok() { from } else { Duration::ZERO };
@@ -366,8 +367,10 @@ pub(crate) fn tick() {
     auto::lyrics_tick();
     // края следующего трека измеряем заранее
     with(|s| {
-        if !(s.sound.skip || s.sound.smart) || !is_playing(s) { return; }
-        if let Some(p) = auto_next(s).and_then(|i| s.files.get(i)) { edges::request(p); }
+        if !(s.sound.skip || s.sound.smart || s.sound.rg) || !is_playing(s) { return; }
+        let Some(p) = auto_next(s).and_then(|i| s.files.get(i)) else { return };
+        if s.sound.skip || s.sound.smart { edges::request(p); }
+        if s.sound.rg { loudness::request(p); }
     });
     // прослушиванием считаются 30 секунд или половина трека
     with(|s| {

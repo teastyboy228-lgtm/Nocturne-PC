@@ -31,7 +31,7 @@ struct Band { c: [f32; 5], z: Vec<[f32; 2]> }
 
 pub struct Fx<S> { inner: S, bands: Vec<Band>, gain: f32, n: u64, end: u64, out: FadeOut, rate: f64, fade_from: u64, fade_len: u64 }
 
-fn replay_gain(path: &Path) -> Option<f32> {
+pub fn replay_gain(path: &Path) -> Option<f32> {
     let file = lofty::read_from_path(path).ok()?;
     let tag = file.primary_tag().or_else(|| file.first_tag())?;
     let db: f32 = tag.get_string(ItemKey::ReplayGainTrackGain)?.split_whitespace().next()?.parse().ok()?;
@@ -45,7 +45,8 @@ pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, end: 
     let preset = PRESETS[set.eq as usize];
     // запас по уровню, чтобы усиление полос не давало клиппинга
     let mut gain = 10f32.powf(-preset.iter().fold(0f32, |a, &b| a.max(b)) / 20.0);
-    if set.rg { gain *= replay_gain(path).unwrap_or(1.0); }
+    // тег важнее замера
+    if set.rg { gain *= replay_gain(path).or_else(|| crate::loudness::get(path)).unwrap_or(1.0); }
     let bands = FREQ.iter().zip(preset).filter(|(f, db)| *db != 0.0 && **f < sr / 2.0).map(|(&f, db)| {
         let a = 10f32.powf(db / 40.0);
         let w = std::f32::consts::TAU * f / sr;

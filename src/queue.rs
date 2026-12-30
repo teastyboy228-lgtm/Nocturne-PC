@@ -66,6 +66,21 @@ pub(crate) fn act(action: slint::SharedString, from: i32, id: i32, arg: slint::S
     }
 }
 
+/// Несколько треков разом: следующими или в конец, в порядке списка.
+pub(crate) fn add_many(paths: &[PathBuf], next: bool) {
+    edit(|s| {
+        if s.files.is_empty() {
+            s.files = paths.to_vec();
+            s.index = 0;
+            reorder(s);
+        } else if next {
+            for p in paths.iter().rev() { insert(s, p, true); }
+        } else {
+            for p in paths { insert(s, p, false); }
+        }
+    });
+}
+
 /// Правит очередь и следит за уже подготовленным следующим треком.
 fn edit(change: impl FnOnce(&mut State)) {
     with(|s| {

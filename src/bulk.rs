@@ -202,7 +202,11 @@ pub fn action(what: slint::SharedString, index: i32) {
     if what == "open" {
         if BULK.with_borrow(|b| b.busy) { open_view("bulk".into()); refresh(); return; }
         // берём то, что сейчас видно в списке, с учётом поиска
-        let files = with(|s| s.view_items.iter().filter(|p| stem(p).to_lowercase().contains(&s.query)).cloned().collect::<Vec<_>>());
+        // отмеченные треки, а без отметок всё, что сейчас видно в списке
+        let mut files = select::picked();
+        if files.is_empty() {
+            files = with(|s| s.view_items.iter().filter(|p| stem(p).to_lowercase().contains(&s.query)).cloned().collect());
+        }
         if files.is_empty() { return; }
         BULK.with_borrow_mut(|b| {
             b.notes = vec![String::new(); files.len()];

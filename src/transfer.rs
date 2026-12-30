@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 const FORMAT: &str = "nocturne-pc-backup";
 // кэш тегов и страховочная копия в бэкап не входят
-const SKIP: [&str; 3] = ["index.txt", "edges.txt", "before-restore.json"];
+const SKIP: [&str; 6] = ["index.txt", "edges.txt", "prints.txt", "before-restore.json", "autobackup.txt", "loudness.txt"];
 
 fn status(text: &str) {
     with(|s| if let Some(w) = &s.window { w.set_transfer_status(text.into()); });
@@ -38,6 +38,106 @@ pub fn save() {
     with(|s| save_session(s));
     let result = collect().and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()));
     status(&match result { Ok(()) => "Копия сохранена".into(), Err(e) => format!("Не сохранено: {e}") });
+}
+
+/// Как часто (в днях, 0 — выключено), когда делали последний раз и куда.
+fn schedule() -> (u64, u64, PathBuf) {
+    let text = system::read("autobackup.txt").unwrap_or_default();
+    let mut p = text.splitn(3, '\t');
+    let days = p.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let last = p.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    (days, last, p.next().unwrap_or_default().into())
+}
+
+fn keep(days: u64, last: u64, folder: &Path) {
+    system::write("autobackup.txt", format!("{days}\t{last}\t{}", folder.display()));
+}
+
+pub fn show_schedule(w: &Main) {
+    let (days, _, folder) = schedule();
+    w.set_backup_days(days as i32);
+    w.set_backup_folder(folder.display().to_string().into());
+}
+
+pub fn set_schedule(days: i32) {
+    let (_, _, mut folder) = schedule();
+    // -1 — сменить папку
+    if days < 0 || (days > 0 && folder.as_os_str().is_empty()) {
+        let Some(chosen) = rfd::FileDialog::new().pick_folder() else { return };
+        folder = chosen;
+    }
+    let days = if days < 0 { schedule().0 } else { days as u64 };
+    keep(days, 0, &folder);
+    with(|s| if let Some(w) = &s.window { show_schedule(w); });
+    run_if_due();
+}
+
+/// Делает очередную копию, если подошёл срок; хранит пять последних.
+fn run_if_due() {
+    let (days, last, folder) = schedule();
+    let now = library::now();
+    if days == 0 || now.saturating_sub(last) < days * 86_400 { return; }
+    with(|s| save_session(s));
+    let path = folder.join(format!("nocturne-auto-{}.json", m3u::date(now)));
+    match collect().and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string())) {
+        Ok(()) => {
+            keep(days, now, &folder);
+            let mut old: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path())
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("nocturne-auto-") && n.ends_with(".json")))
+                .collect();
+            old.sort();
+            for p in old.iter().rev().skip(5) { let _ = std::fs::remove_file(p); }
+            status(&format!("Автокопия сохранена: {}", path.display()));
+        }
+        Err(e) => {
+            log(&format!("автокопия: {e}"));
+            status(&format!("Автокопия не сохранена: {e}"));
+        }
+    }
+}
+
+/// Проверяет срок при запуске и дальше раз в час.
+pub fn start_schedule() {
+    std::thread::spawn(|| loop {
+        if slint::invoke_from_event_loop(run_if_due).is_err() { return; }
+        std::thread::sleep(Duration::from_secs(3600));
+    });
+}
+
+pub fn export_playlist() {
+    let (view, items) = with(|s| (s.view.clone(), library::list(&s.view)));
+    if !view.starts_with("playlists/") { return; }
+    let name = Path::new(&view).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let Some(path) = rfd::FileDialog::new().set_file_name(format!("{name}.m3u8")).add_filter("Плейлист", &["m3u8"]).save_file() else { return };
+    let text = m3u::write(&items, path.parent().unwrap_or(Path::new("")));
+    if let Err(e) = std::fs::write(&path, text) {
+        rfd::MessageDialog::new().set_title("Nocturne").set_description(format!("Не сохранено: {e}")).show();
+    }
+}
+
+pub fn import_playlist() {
+    let Some(path) = rfd::FileDialog::new().add_filter("Плейлист", &["m3u", "m3u8"]).pick_file() else { return };
+    let Ok(bytes) = std::fs::read(&path) else { return status("Файл не читается") };
+    let wanted = m3u::parse(&m3u::decode(&bytes), path.parent().unwrap_or(Path::new("")));
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let Some(file) = library::playlist_file(&name) else { return status("Неподходящее имя файла") };
+    // чего нет по указанному пути, ищем в библиотеке по имени файла
+    let mut by_name: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let key = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    for p in library::tracks("all") { by_name.entry(key(&p)).or_default().push(p); }
+    let mut items = library::list(&file);
+    let mut found = 0;
+    for p in &wanted {
+        let hit = if p.is_file() { Some(p.clone()) } else { by_name.get(&key(p)).filter(|v| v.len() == 1).map(|v| v[0].clone()) };
+        let Some(hit) = hit else { continue };
+        found += 1;
+        if !items.contains(&hit) { items.push(hit); }
+    }
+    if found == 0 { return status("Ни один трек из плейлиста не найден"); }
+    library::save(&file, &items);
+    with(|s| if let Some(w) = &s.window { show_sidebar(w); });
+    if with(|s| s.view == file) { open_view(file); }
+    status(&format!("Плейлист «{name}»: найдено {found} из {}", wanted.len()));
 }
 
 /// Принимает и копию ПК, и копию с телефона.

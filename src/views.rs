@@ -63,6 +63,7 @@ pub(crate) fn fill_view(s: &State) {
         })
         .filter(|r| r.name.to_lowercase().contains(&s.query))
         .collect()));
+    select::show(s);
     fill_groups(s, w);
 }
 
@@ -119,9 +120,10 @@ fn indexed() {
 pub(crate) fn open_view(key: String) {
     // поиск относится к одному экрану
     if index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
+    if select::sort_of(&key).0 == 2 { index::refresh(indexed, reading); }
     if key.strip_prefix("smart:").is_some_and(smart::needs_tags) { index::refresh(indexed, reading); }
     with(|s| {
-        if s.view != key { s.query.clear(); if let Some(w) = &s.window { w.set_query("".into()); } }
+        if s.view != key { select::reset(); s.query.clear(); if let Some(w) = &s.window { w.set_query("".into()); } }
         s.view = key;
         let home = s.view == "home";
         if s.view == "tags" {
@@ -137,6 +139,7 @@ pub(crate) fn open_view(key: String) {
             }
         }
         s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "bulk" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
+        select::sort(&mut s.view_items, &s.view);
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
@@ -308,6 +311,7 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
             let mut folders = library::list("folders.txt");
             if !folders.contains(&dir) { folders.push(dir.clone()); }
             library::save("folders.txt", &folders);
+            relink::start();
             open_view(format!("dir:{}", dir.display()));
         }
         "remove" => {

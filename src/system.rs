@@ -138,6 +138,18 @@ pub fn save_options(o: Options) {
     write("options.txt", v.join(" "));
 }
 
+/// Открывает адрес в браузере по умолчанию.
+pub fn browse(url: &str) {
+    // штатный вызов Windows: запуск посторонних программ антивирусы считают подозрительным
+    #[cfg(windows)]
+    {
+        use windows::{Foundation::Uri, System::Launcher, core::HSTRING};
+        if let Ok(uri) = Uri::CreateUri(&HSTRING::from(url)) { let _ = Launcher::LaunchUriAsync(&uri); }
+    }
+    #[cfg(not(windows))]
+    let _ = url;
+}
+
 /// Открывает Проводник с выделенным файлом.
 pub fn reveal(path: &std::path::Path) {
     #[cfg(windows)]

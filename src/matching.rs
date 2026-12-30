@@ -98,6 +98,24 @@ pub fn ttml(xml: &str) -> Option<String> {
     (!out.is_empty()).then(|| out + &stamp(last + 4.0))
 }
 
+/// Всё, кроме букв и цифр латиницы, кодируется для адреса.
+pub fn encode(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Убирает приписки сайтов в конце скопированного текста; строки самой песни не трогает.
+pub fn clean_lyrics(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    while let Some(last) = lines.last() {
+        let last = last.trim().to_lowercase();
+        let junk = last.is_empty() || last.trim_start_matches(|c: char| c.is_ascii_digit()) == "embed"
+            || last.starts_with("you might also like") || last.starts_with("источник:") || last.starts_with("source:");
+        if !junk { break; }
+        lines.pop();
+    }
+    lines.join("\n").trim_start_matches('\n').to_string()
+}
+
 pub fn base64(text: &str) -> Vec<u8> {
     let (mut out, mut buffer, mut bits) = (Vec::new(), 0u32, 0);
     for c in text.bytes() {
@@ -147,6 +165,13 @@ mod tests {
         spread(&mut order, &names);
         assert_eq!(order, [0, 2, 1, 4, 3]);
         assert_eq!(main_artist("Starset feat. X"), "starset");
+    }
+
+    #[test]
+    fn pasted() {
+        assert_eq!(clean_lyrics("\nПривет \r\nмир\n\n12Embed\nИсточник: сайт\n"), "Привет\nмир");
+        assert_eq!(clean_lyrics("Embed me\nx"), "Embed me\nx");
+        assert_eq!(encode("a b&я"), "a%20b%26%D1%8F");
     }
 
     #[test]
