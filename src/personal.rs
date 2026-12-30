@@ -28,6 +28,7 @@ fn save(p: Personal) {
 
 pub fn apply(w: &Main) {
     let p = load();
+    crate::custom::apply(w);
     w.global::<Th>().set_from_cover(p.accent);
     w.set_blur_bg(p.blur);
     w.set_shelves(model(p.order.iter().map(|&id| ShelfRow { id: id as i32, on: p.shelves[id as usize] }).collect()));

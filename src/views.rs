@@ -356,6 +356,12 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
         }
         "dups" => open_view("dups".into()),
         "summary" => crate::scan::start(true),
+        k if k.starts_with("look-") => {
+            // окно выбора файла открывается вне with: оно крутит свой цикл событий
+            let window = with(|s| s.window.as_ref().map(slint::ComponentHandle::clone_strong));
+            if let Some(w) = window { crate::custom::command(&w, &k[5..], &arg); }
+        }
+        "covers" => crate::covers::all(),
         "shuffle-mode" => {
             crate::shuffle::set_mode(arg.parse().unwrap_or(0));
             // выбор режима сразу включает перемешивание и пересобирает порядок

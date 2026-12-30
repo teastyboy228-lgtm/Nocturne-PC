@@ -1,6 +1,5 @@
 //! Эквалайзер, ReplayGain и затухание для кроссфейда поверх декодера.
 use crate::{stretch::Stretch, system};
-use lofty::{file::TaggedFileExt, tag::ItemKey};
 use rodio::{source::SeekError, ChannelCount, SampleRate, Source};
 use std::{path::Path, sync::{Arc, atomic::{AtomicU32, Ordering}}, time::Duration};
 
@@ -50,12 +49,7 @@ fn low_shelf(db: f32, sr: f32, ch: usize) -> Band {
 
 pub struct Fx<S> { inner: S, bands: Vec<Band>, gain: f32, n: u64, end: u64, out: FadeOut, rate: f64, fade_from: u64, fade_len: u64 }
 
-pub fn replay_gain(path: &Path) -> Option<f32> {
-    let file = lofty::read_from_path(path).ok()?;
-    let tag = file.primary_tag().or_else(|| file.first_tag())?;
-    let db: f32 = tag.get_string(ItemKey::ReplayGainTrackGain)?.split_whitespace().next()?.parse().ok()?;
-    Some(10f32.powf(db / 20.0).min(2.0))
-}
+pub fn replay_gain(path: &Path) -> Option<f32> { crate::gain::tagged(path) }
 
 /// `end` — где обрезать (тишина в конце), `out` — сигнал на затухание для перехода.
 pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, end: Option<Duration>, out: FadeOut) -> Stretch<Fx<S>> {
@@ -66,7 +60,7 @@ pub fn wrap<S: Source>(inner: S, path: &Path, set: Sound, start: Duration, end: 
     // запас по уровню, чтобы усиление полос не давало клиппинга
     let mut gain = 10f32.powf(-preset.iter().fold(0f32, |a, &b| a.max(b)) / 20.0) * 10f32.powf(-bass / 20.0);
     // тег важнее замера
-    if set.rg { gain *= replay_gain(path).or_else(|| crate::loudness::get(path)).unwrap_or(1.0); }
+    if set.rg { let base = replay_gain(path).or_else(|| crate::loudness::get(path)).unwrap_or(1.0); gain *= crate::gain::apply(path, base); }
     let mut bands: Vec<Band> = FREQ.iter().zip(preset).filter(|(f, db)| *db != 0.0 && **f < sr / 2.0).map(|(&f, db)| {
         let a = 10f32.powf(db / 40.0);
         let w = std::f32::consts::TAU * f / sr;

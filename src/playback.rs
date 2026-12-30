@@ -171,7 +171,10 @@ pub(crate) fn gapless(s: &mut State) {
     if s.sleep.track_end { return; }
     // при повторе A–B следующий трек не нужен
     if ab::looping(s) { return; }
-    if s.sound.fade > 0 { return crossfade(s); }
+    // у конца трека проверяем, не идёт ли следом тот же альбом: тогда без наложения
+    let album = s.sound.fade > 0 && remaining(s) < Duration::from_secs(30)
+        && auto_next(s).is_some_and(|i| crate::gain::same_album(&s.files[s.index], &s.files[i]));
+    if s.sound.fade > 0 && !album { return crossfade(s); }
     let Some((_, player)) = &s.audio else { return };
     if s.next.is_some() {
         if player.len() < 2 {
@@ -255,6 +258,10 @@ pub(crate) fn sound(key: slint::SharedString, v: i32) {
             "skip" => s.sound.skip = v == 1,
             "smart" => s.sound.smart = v == 1,
             "rg" => s.sound.rg = v == 1,
+            "album" | "preamp" | "clip" | "same" => {
+                crate::gain::command(key.as_str(), v);
+                if let Some(w) = &s.window { w.set_gain_set(crate::views::model(crate::gain::values().to_vec())); }
+            }
             k => {
                 let shown = fx::gains(s.sound.eq);
                 crate::eq::command(&mut s.sound.eq, k, v, shown);

@@ -3,11 +3,14 @@
 mod eq;
 mod filters;
 mod fx;
+mod gain;
 mod ab;
 mod auto;
 mod genres;
 mod edges;
 mod bulk;
+mod covers;
+mod custom;
 mod daily;
 mod devices;
 mod hidden;
@@ -168,6 +171,7 @@ fn show() {
         w.on_act(queue::act);
         w.on_sleep(sleep::set);
         w.on_set_speed(ab::set_speed);
+        w.set_gain_set(views::model(gain::values().to_vec()));
         w.set_eq_values(views::model(eq::values().to_vec()));
         w.set_shuffle_mode(shuffle::mode() as i32);
         w.on_ab(ab::step);

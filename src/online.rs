@@ -1,4 +1,4 @@
-//! Обращения в интернет, только по кнопке: тексты из LRCLIB, Unison, lrc.red, NetEase и KuGou, теги и обложки из iTunes.
+//! Обращения в интернет, только по кнопке: тексты из LRCLIB, Unison, lrc.red, NetEase и KuGou, теги и обложки из iTunes, Deezer и MusicBrainz.
 //! Используется HTTP-клиент самой Windows.
 
 pub struct Found { pub title: String, pub artist: String, pub album: String, pub cover: Option<Vec<u8>> }
@@ -148,6 +148,40 @@ mod web {
         Ok(bytes)
     }
 
+    pub fn deezer(query: &str, seconds: f64) -> Result<Option<Found>> {
+        let list = array(&get(&format!("https://api.deezer.com/search?limit=10&q={}", enc(query)))?, "data")?;
+        for i in 0..list.Size()? {
+            let o = list.GetObjectAt(i)?;
+            if (number(&o, "duration") - seconds).abs() > 7.0 { continue; }
+            let album = o.GetNamedObject(&HSTRING::from("album"))?;
+            let artist = text(&o.GetNamedObject(&HSTRING::from("artist"))?, "name");
+            return Ok(Some(Found { title: text(&o, "title"), artist, album: text(&album, "title"), cover: download(&text(&album, "cover_xl")).ok() }));
+        }
+        Ok(None)
+    }
+
+    /// MusicBrainz просит называть приложение и контакт и спрашивать не чаще раза в секунду.
+    pub fn musicbrainz(query: &str, seconds: f64) -> Result<Option<Found>> {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let http = HttpClient::new()?;
+        http.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from("Nocturne-PC/0.1 (https://github.com/teastyboy228-lgtm/Nocturne-PC)"))?;
+        // служебные знаки языка запросов убираются
+        let words: String = query.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+        let url = format!("https://musicbrainz.org/ws/2/recording?fmt=json&limit=10&query={}", enc(&words));
+        let list = array(&JsonObject::Parse(&http.GetStringAsync(&uri(&url)?)?.join()?)?, "recordings")?;
+        for i in 0..list.Size()? {
+            let o = list.GetObjectAt(i)?;
+            if (number(&o, "length") / 1000.0 - seconds).abs() > 7.0 { continue; }
+            let (Ok(people), Ok(releases)) = (array(&o, "artist-credit"), array(&o, "releases")) else { continue };
+            if people.Size()? == 0 || releases.Size()? == 0 { continue; }
+            let release = releases.GetObjectAt(0)?;
+            let cover = download(&format!("https://coverartarchive.org/release/{}/front-500", text(&release, "id"))).ok()
+                .filter(|d| d.starts_with(&[0xff, 0xd8]) || d.starts_with(b"\x89PNG"));
+            return Ok(Some(Found { title: text(&o, "title"), artist: text(&people.GetObjectAt(0)?, "name"), album: text(&release, "title"), cover }));
+        }
+        Ok(None)
+    }
+
     pub fn tags(query: &str, seconds: f64) -> Result<Option<Found>> {
         let url = format!("https://itunes.apple.com/search?entity=song&limit=10&term={}", enc(query));
         let root = JsonObject::Parse(&client()?.GetStringAsync(&uri(&url)?)?.join()?)?;
@@ -197,8 +231,30 @@ pub fn find_details(_: &str, _: &str, _: f64) -> Result<Option<Details>, String>
 
 #[cfg(windows)]
 pub fn find_tags(query: &str, seconds: f64) -> Result<Found, String> {
-    web::tags(query, seconds).map_err(failed)?.ok_or_else(|| "Ничего подходящего не найдено".into())
+    let mut error = None;
+    for source in [web::tags, web::deezer, web::musicbrainz] {
+        match source(query, seconds) {
+            Ok(Some(found)) => return Ok(found),
+            Ok(None) => {}
+            Err(e) => error = Some(e),
+        }
+    }
+    Err(error.map_or_else(|| "Ничего подходящего не найдено".into(), failed))
 }
+
+/// Обложка только при совпадении исполнителя, названия и альбома.
+#[cfg(windows)]
+pub fn find_cover(artist: &str, title: &str, album: &str, seconds: f64) -> Option<Vec<u8>> {
+    let query = format!("{artist} {title}");
+    [web::tags, web::deezer, web::musicbrainz].into_iter().find_map(|source| {
+        let found = source(&query, seconds).ok()??;
+        let same = found.album.to_lowercase() == album.trim().to_lowercase() && crate::matching::same_song(artist, title, &found.artist, &found.title);
+        found.cover.filter(|_| same)
+    })
+}
+
+#[cfg(not(windows))]
+pub fn find_cover(_: &str, _: &str, _: &str, _: f64) -> Option<Vec<u8>> { None }
 
 #[cfg(not(windows))]
 pub fn synced_lyrics(_: &str, _: &str, _: f64) -> Result<String, String> { Err(failed("только Windows")) }

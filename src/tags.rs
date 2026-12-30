@@ -23,6 +23,10 @@ pub fn cover_sized(path: &Path, size: u32) -> Image {
     let data = lofty::read_from_path(path).ok().and_then(|file| {
         let tag = file.primary_tag().or_else(|| file.first_tag())?;
         Some(tag.pictures().first()?.data().to_vec())
+    }).or_else(|| {
+        // обложка, загруженная из интернета для всей библиотеки
+        let [_, artist, album] = fields(path);
+        std::fs::read(crate::covers::cached(&artist, &album)?).ok()
     });
     data.map_or_else(Image::default, |d| sized(&d, size))
 }
