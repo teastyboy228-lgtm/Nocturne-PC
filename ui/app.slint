@@ -119,6 +119,9 @@ export component Main inherits Window {
     callback relink();
     in property <int> hidden-count;
     in property <int> min-len;
+    in property <[int]> eq-values;
+    in property <int> shuffle-mode;
+    in property <[string]> filter-labels;
     in property <string> lib-summary;
     in property <bool> selecting;
     in property <int> picked;
@@ -384,6 +387,13 @@ export component Main inherits Window {
                         if in-playlist: Btn { text: "Экспорт M3U"; clicked => { playlist-export(); } }
                     }
                 }
+                if filter-labels.length > 0: Flickable {
+                    height: 34px; content-width: max(self.width, filters.preferred-width);
+                    filters := HorizontalLayout { spacing: 6px; alignment: start;
+                        for label[i] in filter-labels: Btn { text: label; main: view-key != "all"; clicked => { lib("filter", i); } }
+                        if view-key != "all": Btn { text: "Сбросить"; clicked => { lib("filter", "reset"); } }
+                    }
+                }
                 if selecting && view-key != "home" && view-key != "look" && view-key != "sound" && view-key != "tags" && view-key != "bulk" && view-key != "lyr" && view-key != "stat" && view-key != "smart-edit" && !is-groups: VerticalLayout {
                     spacing: 8px; vertical-stretch: 1;
                     HorizontalLayout { spacing: 6px; alignment: start;
@@ -503,6 +513,11 @@ export component Main inherits Window {
                                 title: "Скорость";
                                 for v in [{ n: "0,5×", p: 50 }, { n: "0,75×", p: 75 }, { n: "Обычная", p: 100 }, { n: "1,25×", p: 125 }, { n: "1,5×", p: 150 }, { n: "1,75×", p: 175 }, { n: "2×", p: 200 }]:
                                     MenuItem { title: (root.speed == v.p ? "● " : "") + v.n; activated => { root.set-speed(v.p); } }
+                            }
+                            Menu {
+                                title: "Перемешивание";
+                                for v in [{ n: "Обычное", p: 0, a: "0" }, { n: "Любимые (4:3:3)", p: 1, a: "1" }, { n: "Баланс (1:1:1)", p: 2, a: "2" }, { n: "Открытия (3:3:4)", p: 3, a: "3" }]:
+                                    MenuItem { title: (root.shuffle-mode == v.p ? "● " : "") + v.n; activated => { root.lib("shuffle-mode", v.a); } }
                             }
                             MenuItem { title: ab-b >= 0 ? "Выключить повтор A–B  [" : ab-a >= 0 ? "Повтор A–B: конец здесь  [" : "Повтор A–B: начало здесь  ["; activated => { root.ab(); } }
                             Menu {
@@ -669,7 +684,19 @@ export component Main inherits Window {
                         if device-name != "": Text { text: "Сейчас: " + device-name; color: Th.dim; font-size: 11px; overflow: elide; }
                         Text { text: "Эквалайзер"; color: Th.dim; }
                         HorizontalLayout { spacing: 6px; alignment: start;
-                            for label[i] in ["Выкл", "Бас", "Вокал", "Рок", "Верха"]: Btn { text: label; main: eq == i; clicked => { sound("eq", i); } } }
+                            for label[i] in ["Выкл", "Бас", "Вокал", "Рок", "Верха", "Свой"]: Btn { text: label; main: eq == i; clicked => { sound("eq", i); } } }
+                        for value[i] in eq-values: HorizontalLayout { spacing: 6px; alignment: start;
+                            Text { width: 90px; vertical-alignment: center; color: Th.dim; text: ["60 Гц", "230 Гц", "910 Гц", "3,6 кГц", "14 кГц", "Усиление баса"][i]; }
+                            Btn { text: "−"; clicked => { sound(i == 5 ? "bass" : "band" + i, -1); } }
+                            Text { width: 48px; vertical-alignment: center; horizontal-alignment: center; color: Th.text; text: (i == 5 || root.eq == 5) ? value + " дБ" : "—"; }
+                            Btn { text: "+"; clicked => { sound(i == 5 ? "bass" : "band" + i, 1); } }
+                        }
+                        Text { text: "Свои пресеты"; color: Th.dim; }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for n in [0, 1, 2]: Btn { text: "Мой " + (n + 1); clicked => { sound("eq-load", n); } } }
+                        HorizontalLayout { spacing: 6px; alignment: start;
+                            for n in [0, 1, 2]: Btn { text: "Записать в " + (n + 1); clicked => { sound("eq-save", n); } } }
+                        HorizontalLayout { alignment: start; Btn { text: "Сбросить эквалайзер"; clicked => { sound("eq-reset", 0); } } }
                         Text { text: "Кроссфейд"; color: Th.dim; }
                         HorizontalLayout { spacing: 6px; alignment: start;
                             for v in [0, 3, 6, 10]: Btn { text: v == 0 ? "Выкл" : v + " с"; main: fade == v; clicked => { sound("fade", v); } } }

@@ -8,7 +8,7 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// Минимальная длина в секундах, 0 — показывать всё.
 pub fn min_len() -> u64 { system::read("minlen.txt").and_then(|t| t.trim().parse().ok()).unwrap_or(0) }
 
-fn cache() -> HashMap<PathBuf, u64> {
+pub fn cache() -> HashMap<PathBuf, u64> {
     system::read("durations.txt").unwrap_or_default().lines().filter_map(|l| {
         let (secs, path) = l.split_once('\t')?;
         Some((path.into(), secs.parse().ok()?))

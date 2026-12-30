@@ -35,6 +35,7 @@ pub fn tracks(key: &str) -> Vec<PathBuf> {
         "top" | "old" | "new" => mix(key),
         "history" => list("history.txt"),
         "dups" => crate::hidden::duplicates(),
+        k if k.starts_with("filter:") => crate::filters::tracks(k),
         k if k.starts_with("smart:") => crate::smart::tracks(&k[6..]),
         k if k.starts_with("artist:") || k.starts_with("album:") || k.starts_with("genre:") => crate::index::tracks(k),
         k if k.starts_with("dir:") => {

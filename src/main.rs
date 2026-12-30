@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+mod eq;
+mod filters;
 mod fx;
 mod ab;
 mod auto;
@@ -25,6 +27,7 @@ mod phone;
 mod playback;
 mod relink;
 mod scan;
+mod shuffle;
 mod select;
 mod queue;
 mod sleep;
@@ -165,6 +168,8 @@ fn show() {
         w.on_act(queue::act);
         w.on_sleep(sleep::set);
         w.on_set_speed(ab::set_speed);
+        w.set_eq_values(views::model(eq::values().to_vec()));
+        w.set_shuffle_mode(shuffle::mode() as i32);
         w.on_ab(ab::step);
         w.on_smart(smart::action);
         w.on_group_cover(|key| group_cover(&key));

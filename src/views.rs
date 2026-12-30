@@ -22,6 +22,7 @@ pub(crate) fn source_title(key: &str) -> String {
         "old" => "Давно не слушал".into(),
         "new" => "Новое".into(),
         "all" => "Все треки".into(),
+        k if k.starts_with("filter:") => "Фильтр".into(),
         "dups" => "Дубликаты".into(),
         "fav" => "Избранное".into(),
         "history" => "История".into(),
@@ -119,6 +120,8 @@ fn indexed() {
 
 /// Только показывает список: очередь и воспроизведение не меняются.
 pub(crate) fn open_view(key: String) {
+    if crate::filters::needs_tags(&key) { index::refresh(indexed, reading); }
+    if crate::filters::needs_durations(&key) { crate::scan::start(false); }
     // поиск относится к одному экрану
     if index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
     if select::sort_of(&key).0 == 2 { index::refresh(indexed, reading); }
@@ -149,6 +152,8 @@ pub(crate) fn open_view(key: String) {
         let Some(w) = &s.window else { return };
         w.set_view_title(source_title(&s.view).into());
         w.set_view_key(s.view.as_str().into());
+        let library_list = s.view == "all" || s.view.starts_with("filter:");
+        w.set_filter_labels(model(if library_list { crate::filters::labels(&s.view).map(slint::SharedString::from).to_vec() } else { Vec::new() }));
         w.set_in_playlist(s.view.starts_with("playlists/"));
         w.set_in_lib(matches!(index::section(&s.view), "all" | "fav" | "history" | "top" | "old" | "new" | "artists" | "albums" | "genres") || s.view.starts_with("dir:"));
         w.set_section(index::section(&s.view).into());
@@ -351,6 +356,20 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
         }
         "dups" => open_view("dups".into()),
         "summary" => crate::scan::start(true),
+        "shuffle-mode" => {
+            crate::shuffle::set_mode(arg.parse().unwrap_or(0));
+            // выбор режима сразу включает перемешивание и пересобирает порядок
+            with(|s| {
+                s.shuffle = true;
+                crate::playback::reorder(s);
+                system::save_mode(s.shuffle, s.repeat);
+                if let Some(w) = &s.window { w.set_shuffle(true); w.set_shuffle_mode(crate::shuffle::mode() as i32); }
+            });
+        }
+        "filter" => {
+            let view = with(|s| s.view.clone());
+            open_view(crate::filters::next(&view, &arg));
+        }
         "min-len" => {
             let secs = arg.parse().unwrap_or(0);
             crate::scan::set_min(secs);

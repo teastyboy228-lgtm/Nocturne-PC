@@ -30,6 +30,7 @@ pub fn section(view: &str) -> &str {
         Some(("artist", _)) => "artists",
         Some(("album", _)) => "albums",
         Some(("genre", _)) => "genres",
+        Some(("filter", _)) => "all",
         _ => view,
     }
 }
@@ -46,6 +47,11 @@ pub fn title(view: &str) -> Option<String> {
 }
 
 fn or(v: &str, empty: &str) -> String { if v.is_empty() { empty.into() } else { v.into() } }
+
+/// Треки, у которых нет исполнителя, альбома или жанра.
+pub fn untagged() -> std::collections::HashSet<PathBuf> {
+    cached().into_iter().filter(|e| e.artist.is_empty() || e.album.is_empty() || e.genre.is_empty()).map(|e| e.path).collect()
+}
 
 fn cached() -> Vec<Entry> {
     CACHE.lock().unwrap().get_or_insert_with(|| {

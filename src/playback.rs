@@ -132,6 +132,8 @@ pub(crate) fn reorder(s: &mut State) {
         ((r % 1_000_000 + 1) as f64 / 1_000_001.0).powf(1.0 / w)
     }).collect();
     s.order.sort_by(|&a, &b| keys[b].total_cmp(&keys[a]));
+    let groups: Vec<usize> = s.files.iter().map(|p| crate::shuffle::group(s.favs.contains(p), stats.get(p).map_or(0, |v| v.0))).collect();
+    crate::shuffle::compose(&mut s.order, &groups, crate::shuffle::mode(), r);
     if let Some(at) = s.order.iter().position(|&i| i == s.index) { s.order.swap(0, at); }
     let known = index::artists_genres();
     let artists: Vec<String> = s.files.iter().map(|p| {
@@ -252,7 +254,12 @@ pub(crate) fn sound(key: slint::SharedString, v: i32) {
             "fade" => s.sound.fade = v,
             "skip" => s.sound.skip = v == 1,
             "smart" => s.sound.smart = v == 1,
-            _ => s.sound.rg = v == 1,
+            "rg" => s.sound.rg = v == 1,
+            k => {
+                let shown = fx::gains(s.sound.eq);
+                crate::eq::command(&mut s.sound.eq, k, v, shown);
+                if let Some(w) = &s.window { w.set_eq_values(crate::views::model(crate::eq::values().to_vec())); }
+            }
         }
         fx::save(s.sound);
         // применяем сразу: перезагружаем трек с той же позиции
