@@ -31,6 +31,8 @@ pub fn sort(items: &mut [PathBuf], view: &str) {
     let (mode, reverse) = sort_of(view);
     let name = |p: &Path| stem(p).to_lowercase();
     match mode {
+        6 => items.sort_by_cached_key(|p| (crate::tags::fields(p)[2].to_lowercase(), name(p))),
+        7 => items.sort_by_cached_key(|p| (std::cmp::Reverse(crate::library::year(p)), name(p))),
         1 => items.sort_by_cached_key(|p| name(p)),
         2 => {
             let known = index::artists_genres();
@@ -82,7 +84,7 @@ pub fn action(what: slint::SharedString, index: i32, arg: slint::SharedString) {
     match what.as_str() {
         "sort" => {
             let view = with(|s| s.view.clone());
-            choose(&view, index.clamp(0, 5) as u8);
+            choose(&view, index.clamp(0, 7) as u8);
             return open_view(view);
         }
         "mode" => SELECTION.with_borrow_mut(|s| {

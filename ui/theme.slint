@@ -9,14 +9,23 @@ export global Th {
     in property <color> custom;
     in property <bool> use-custom;
     in property <float> round: 1;
+    in property <color> custom-text;
+    in property <bool> use-text;
     property <color> base: from-cover ? cover : use-custom ? custom : colors[pick];
     out property <color> accent: light ? base.darker(0.5) : base;
     out property <color> on-accent: light ? #ffffff : #14111f;
-    out property <color> bg: mode == 0 ? #14111f : mode == 1 ? #000000 : #f5f3fb;
-    out property <color> surface: mode == 0 ? #241f37 : mode == 1 ? #16141a : #e6e2f2;
-    out property <color> selected: mode == 0 ? #393157 : mode == 1 ? #2b2733 : #d3cbef;
-    out property <color> text: light ? #1c1830 : #f1eefc;
-    out property <color> dim: light ? #5d5678 : #a9a2c4;
+    property <color> bg-plain: mode == 0 ? #14111f : mode == 1 ? #000000 : #f5f3fb;
+    out property <color> bg: from-cover ? base.mix(bg-plain, 0.12) : bg-plain;
+    property <color> surface-plain: mode == 0 ? #241f37 : mode == 1 ? #16141a : #e6e2f2;
+    out property <color> surface: from-cover ? base.mix(surface-plain, 0.2) : surface-plain;
+    property <color> selected-plain: mode == 0 ? #393157 : mode == 1 ? #2b2733 : #d3cbef;
+    out property <color> selected: from-cover ? base.mix(selected-plain, 0.3) : selected-plain;
+    property <color> text-plain: use-text ? custom-text : light ? #1c1830 : #f1eefc;
+    out property <color> text: from-cover && !use-text ? (light ? base.darker(1.5) : base.brighter(0.7)).mix(text-plain, 0.55) : text-plain;
+    // текст поверх тёмного фона развёрнутого плеера, в любой теме
+    out property <color> on-art: use-text ? custom-text : from-cover ? base.brighter(0.7).mix(#ffffff, 0.55) : #ffffff;
+    property <color> dim-plain: light ? #5d5678 : #a9a2c4;
+    out property <color> dim: from-cover ? (light ? base.darker(0.9) : base.brighter(0.3)).mix(dim-plain, 0.6) : dim-plain;
 }
 
 

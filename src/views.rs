@@ -8,13 +8,14 @@ pub(crate) fn source_title(key: &str) -> String {
     match key {
         "" => String::new(),
         "home" => "Главная".into(),
+        "playlists" => "Плейлисты".into(),
         "artists" => "Исполнители".into(),
         "albums" => "Альбомы".into(),
         "genres" => "Жанры".into(),
         queue::FILE => "Своя очередь".into(),
         "look" => "Оформление".into(),
         "sound" => "Звук".into(),
-        "tags" => "Теги трека".into(),
+        "tags" => "Редактор".into(),
         "bulk" => "Теги списка".into(),
         "lyr" => "Текст песни".into(),
         "stat" => "Статистика".into(),
@@ -79,7 +80,8 @@ fn fill_groups(s: &State, w: &Main) {
         w.set_groups(model(Vec::new()));
         return;
     }
-    let groups = index::groups(&s.view);
+    let mut groups = index::groups(&s.view);
+    crate::shell::arrange(&s.view, &mut groups);
     GROUP_FIRST.with_borrow_mut(|m| {
         m.clear();
         m.extend(groups.iter().filter_map(|g| Some((g.key.clone(), g.tracks.first()?.clone()))));
@@ -114,7 +116,7 @@ fn reading() {
 fn indexed() {
     let view = with(|s| s.window.is_some().then(|| s.view.clone()));
     if let Some(view) = view {
-        if index::section(&view) != view || index::is_list(&view) || view.starts_with("smart:") { open_view(view); }
+        if index::section(&view) != view || index::is_list(&view) || view == "all" || view.starts_with("smart:") { open_view(view); }
     }
 }
 
@@ -123,7 +125,7 @@ pub(crate) fn open_view(key: String) {
     if crate::filters::needs_tags(&key) { index::refresh(indexed, reading); }
     if crate::filters::needs_durations(&key) { crate::scan::start(false); }
     // поиск относится к одному экрану
-    if index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
+    if key == "all" || index::is_list(index::section(&key)) { index::refresh(indexed, reading); }
     if select::sort_of(&key).0 == 2 { index::refresh(indexed, reading); }
     if key.strip_prefix("smart:").is_some_and(smart::needs_tags) { index::refresh(indexed, reading); }
     with(|s| {
@@ -142,20 +144,24 @@ pub(crate) fn open_view(key: String) {
                 w.set_edit_status(p.display().to_string().into());
             }
         }
-        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "look" | "sound" | "tags" | "bulk" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
+        s.view_items = if home || index::is_list(&s.view) || matches!(s.view.as_str(), "playlists" | "look" | "sound" | "tags" | "bulk" | "lyr" | "stat" | "smart-edit") { Vec::new() } else { library::tracks(&s.view) };
+        crate::shell::keep_tracks(&s.view, &mut s.view_items);
         select::sort(&mut s.view_items, &s.view);
         fill_view(s);
         s.lyrics_of = None; // перечитать при открытии
         if s.window.is_none() { return; }
-        if home { show_home(s); }
+        if home || s.view == "playlists" { show_home(s); }
         if s.view == "stat" { show_stats(s); }
         let Some(w) = &s.window else { return };
+        crate::rows::header(w, &s.view, &s.view_items);
         w.set_view_title(source_title(&s.view).into());
         w.set_view_key(s.view.as_str().into());
         let library_list = s.view == "all" || s.view.starts_with("filter:");
         w.set_filter_labels(model(if library_list { crate::filters::labels(&s.view).map(slint::SharedString::from).to_vec() } else { Vec::new() }));
         w.set_in_playlist(s.view.starts_with("playlists/"));
-        w.set_in_lib(matches!(index::section(&s.view), "all" | "fav" | "history" | "top" | "old" | "new" | "artists" | "albums" | "genres") || s.view.starts_with("dir:"));
+        w.set_in_lib(matches!(index::section(&s.view), "all" | "fav" | "history" | "top" | "old" | "new" | "artists" | "albums" | "genres" | "playlists") || s.view.starts_with("dir:"));
+        w.set_genre(crate::shell::genre().into());
+        w.set_genre_names(model(crate::shell::genres()));
         w.set_section(index::section(&s.view).into());
         w.set_is_groups(index::is_list(&s.view));
         w.set_removable(s.view.starts_with("dir:") || s.view.starts_with("playlists/") || s.view.starts_with("smart:"));
@@ -169,7 +175,7 @@ thread_local! {
     static COVERS: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>> = Default::default();
 }
 
-fn cached_cover(path: &Path) -> slint::Image {
+pub(crate) fn cached_cover(path: &Path) -> slint::Image {
     COVERS.with_borrow_mut(|c| {
         if c.len() > 200 { c.clear(); }
         c.entry(path.into()).or_insert_with(|| tags::cover(path)).clone()
@@ -177,6 +183,7 @@ fn cached_cover(path: &Path) -> slint::Image {
 }
 
 pub(crate) fn forget_covers(path: Option<&Path>) {
+    crate::rows::forget();
     COVERS.with_borrow_mut(|c| match path {
         Some(p) => { c.remove(p); }
         None => c.clear(),
@@ -204,7 +211,7 @@ pub(crate) fn card(key: String, favs_mix: &[home::Mix]) -> Option<Card> {
         }
     };
     let sub = if home::pins().contains(&key) { format!("Закреплено · {sub}") } else { sub };
-    Some(Card { name: name.into(), sub: sub.into(), cover: cached_cover(&first), key: key.into(), badge: badge.into() })
+    Some(Card { name: name.into(), sub: sub.into(), cover: if kind == "p" { crate::plcover::cover(rest, &first) } else { cached_cover(&first) }, key: key.into(), badge: badge.into() })
 }
 
 pub(crate) fn show_home(s: &mut State) {
@@ -356,6 +363,40 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
         }
         "dups" => open_view("dups".into()),
         "summary" => crate::scan::start(true),
+        // окна и запуск трека вызываются вне with
+        "edit-file" => if let Some(p) = rfd::FileDialog::new().pick_file() {
+            with(|s| s.edit_target = Some(p));
+            open_view("tags".into());
+        }
+        "edit-list" => {
+            open_view(crate::rows::last());
+            crate::bulk::action("open".into(), 0);
+        }
+        "pl-shuffle" => {
+            let (window, count) = with(|s| {
+                s.shuffle = true;
+                system::save_mode(s.shuffle, s.repeat);
+                if let Some(w) = &s.window { w.set_shuffle(true); }
+                (s.window.as_ref().map(slint::ComponentHandle::clone_strong), s.view_items.len())
+            });
+            if let Some(w) = window.filter(|_| count > 0) { w.invoke_play_item((library::now() as usize % count) as i32); }
+        }
+        "pl-next" | "pl-last" => {
+            let items = with(|s| s.view_items.clone());
+            crate::queue::add_many(&items, action.as_str() == "pl-next");
+        }
+        "pl-art" | "pl-art-reset" => {
+            // окно выбора файла открывается вне with
+            if action.as_str() == "pl-art" { crate::plcover::choose(&arg); } else { crate::plcover::reset(&arg); }
+            with(|s| if let Some(w) = &s.window { show_sidebar(w); });
+            open_view(with(|s| s.view.clone()));
+        }
+        "open-card" => if let Some(key) = arg.strip_prefix("p:") { open_view(key.into()) },
+        "genre" => {
+            crate::shell::set_genre(&arg);
+            let view = with(|s| s.view.clone());
+            open_view(view);
+        }
         // окно открывается вне with: у него свой цикл событий
         "info" => if let Some(p) = with(|s| s.files.get(s.index).cloned()) { crate::info::show(&p); },
         "clear-queue" => crate::queue::clear(),
@@ -429,7 +470,7 @@ pub(crate) fn toggle_compact() {
         let Some(w) = &s.window else { return };
         w.set_compact(s.compact);
         w.set_device_menu(false);
-        let (width, height) = if s.compact { (780.0, 96.0) } else { (1200.0, 720.0) };
+        let (width, height) = if s.compact { (780.0, 128.0) } else { (1200.0, 720.0) };
         // размер меняем после пересчёта ограничений окна
         Timer::single_shot(Duration::from_millis(50), move || with(|s| if let Some(w) = &s.window { set_size(w, width, height) }));
     });

@@ -93,7 +93,7 @@ pub fn menu(open: bool) {
     rows.extend(names.iter().map(|n| pick(n, *n == wanted)));
     with(|s| {
         let Some(w) = &s.window else { return };
-        let height = 96.0 + if open { 46.0 + 36.0 * rows.len().min(6) as f32 } else { 0.0 };
+        let height = 128.0 + if open { 46.0 + 36.0 * rows.len().min(6) as f32 } else { 0.0 };
         w.set_devices(model(rows));
         w.set_device_menu(open);
         // в мини-режиме окно растёт, чтобы список поместился

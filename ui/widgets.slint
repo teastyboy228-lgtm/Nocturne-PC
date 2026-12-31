@@ -22,11 +22,14 @@ export component Line inherits Rectangle {
     in property <string> icon;
     in property <string> text;
     in property <bool> active;
+    in property <image> cover;
     callback clicked();
     height: 32px;
     border-radius: 8px * Th.round;
     background: active ? Th.selected : a.has-hover ? Th.surface : transparent;
-    if icon != "": Path { x: 10px; y: (parent.height - self.height) / 2; width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: icon; fill: active ? Th.accent : Th.dim; }
+    if cover.width > 0: Rectangle { x: 6px; y: 5px; width: 22px; height: 22px; border-radius: 4px * Th.round; clip: true;
+        Image { width: 100%; height: 100%; source: root.cover; image-fit: ImageFit.cover; } }
+    if icon != "" && cover.width == 0: Path { x: 10px; y: (parent.height - self.height) / 2; width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; commands: icon; fill: active ? Th.accent : Th.dim; }
     Text { x: icon == "" ? 10px : 34px; width: parent.width - self.x - 10px; height: 100%; vertical-alignment: center; overflow: elide; text: root.text; color: root.active ? Th.text : Th.dim; }
     a := TouchArea { clicked => { root.clicked(); } }
 }
@@ -147,8 +150,34 @@ export component TrackMenu inherits ContextMenuArea {
         MenuItem { title: "Закрепить трек на главной"; activated => { root.act("pin", ""); } }
         MenuItem { title: "Закрепить альбом на главной"; activated => { root.act("pin-album", ""); } }
         MenuSeparator { }
-        MenuItem { title: "Теги трека"; activated => { root.act("tags", ""); } }
         MenuItem { title: "Показать в папке"; activated => { root.act("reveal", ""); } }
         MenuItem { title: "Удалить файл в корзину…"; activated => { root.act("delete", ""); } }
+    }
+}
+
+export struct TrackInfo { title: string, sub: string, album: string, time: string }
+
+// строка трека: обложка, название, исполнитель и прослушивания
+export component TrackRow inherits Rectangle {
+    in property <TrackInfo> info;
+    in property <image> cover;
+    in property <bool> active;
+    callback clicked();
+    callback more();
+    height: 48px;
+    border-radius: 8px * Th.round;
+    background: active ? Th.selected : a.has-hover ? Th.surface : transparent;
+    a := TouchArea { clicked => { root.clicked(); } }
+    Rectangle { x: 6px; y: 4px; width: 40px; height: 40px; border-radius: 6px * Th.round; clip: true; background: Th.surface;
+        Image { width: 100%; height: 100%; source: root.cover; image-fit: ImageFit.cover; } }
+    property <bool> wide: self.width > 560px;
+    property <length> text-width: wide ? (self.width - 160px) / 2 : self.width - 140px;
+    Text { x: 56px; y: 6px; width: root.text-width; text: info.title; color: Th.text; font-size: 14px; font-weight: 700; overflow: elide; }
+    Text { x: 56px; y: 26px; width: root.text-width; text: info.sub; color: Th.dim; font-size: 12px; overflow: elide; }
+    if wide: Text { x: 72px + root.text-width; width: root.width - self.x - 92px; height: 100%; vertical-alignment: center; text: info.album; color: Th.dim; font-size: 12px; overflow: elide; }
+    Text { x: parent.width - 84px; width: 44px; height: 100%; vertical-alignment: center; horizontal-alignment: right; text: info.time; color: Th.dim; font-size: 12px; }
+    Rectangle { x: parent.width - 32px; width: 28px;
+        Text { width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; text: "⋮"; color: Th.text; font-size: 18px; }
+        TouchArea { mouse-cursor: pointer; clicked => { root.more(); } }
     }
 }

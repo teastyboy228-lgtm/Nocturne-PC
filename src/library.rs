@@ -105,3 +105,15 @@ fn mix(key: &str) -> Vec<PathBuf> {
     items.truncate(50);
     items
 }
+
+/// Год выпуска из тегов (0 — не указан). Запоминается, чтобы не читать файлы заново при каждой сортировке.
+pub fn year(path: &std::path::Path) -> u32 {
+    use lofty::{file::TaggedFileExt, tag::ItemKey};
+    static YEARS: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, u32>>> = std::sync::Mutex::new(None);
+    let mut years = YEARS.lock().unwrap();
+    *years.get_or_insert_default().entry(path.into()).or_insert_with(|| {
+        let Ok(file) = lofty::read_from_path(path) else { return 0 };
+        let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else { return 0 };
+        tag.get_string(ItemKey::RecordingDate).or_else(|| tag.get_string(ItemKey::Year)).and_then(|d| d.get(..4)?.parse().ok()).unwrap_or(0)
+    })
+}
