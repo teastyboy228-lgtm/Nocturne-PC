@@ -17,23 +17,33 @@ impl Sound {
 pub fn load() -> Sound {
     let t = system::read("sound.txt").unwrap_or_default();
     let mut v = t.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
-    Sound { eq: v.next().unwrap_or(0).clamp(0, 5), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10), speed: v.next().unwrap_or(100).clamp(50, 200), skip: v.next() == Some(1), smart: v.next() == Some(1) }
+    Sound { eq: v.next().unwrap_or(0).clamp(0, PRESETS.len() as i32 - 1), rg: v.next() == Some(1), fade: v.next().unwrap_or(0).clamp(0, 10), speed: v.next().unwrap_or(100).clamp(50, 200), skip: v.next() == Some(1), smart: v.next() == Some(1) }
 }
 
 pub fn save(s: Sound) { system::write("sound.txt", format!("{} {} {} {} {} {}", s.eq, s.rg as i32, s.fade, s.speed, s.skip as i32, s.smart as i32)); }
 
 const FREQ: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 14000.0];
 /// Выкл, бас, вокал, рок, верха (дБ по полосам).
-const PRESETS: [[f32; 5]; 5] = [[0.0; 5], [6.0, 4.0, 0.0, 0.0, 0.0], [-2.0, 0.0, 4.0, 3.0, 0.0], [4.0, 2.0, -1.0, 2.0, 4.0], [0.0, 0.0, 0.0, 3.0, 5.0]];
+// номер 5 занят «своим», новые пресеты добавляются после него: номера уже сохранены в настройках
+const PRESETS: [[f32; 5]; 16] = [
+    [0.0; 5], [6.0, 4.0, 0.0, 0.0, 0.0], [-2.0, 0.0, 4.0, 3.0, 0.0], [4.0, 2.0, -1.0, 2.0, 4.0], [0.0, 0.0, 0.0, 3.0, 5.0], [0.0; 5],
+    [-1.0, 2.0, 4.0, 2.0, -1.0], [3.0, 2.0, -1.0, 2.0, 3.0], [4.0, 2.0, -2.0, 2.0, 3.0], [5.0, 3.0, 0.0, 2.0, 4.0], [5.0, 3.0, -1.0, 1.0, 3.0],
+    [3.0, 1.0, 2.0, 2.0, 2.0], [4.0, 1.0, -2.0, 3.0, 4.0], [-4.0, 0.0, 2.0, 0.0, -4.0], [3.0, 1.0, 0.0, 2.0, 2.0], [-4.0, 0.0, 4.0, 3.0, -2.0],
+];
 
 struct Band { c: [f32; 5], z: Vec<[f32; 2]> }
 
 /// Полосы выбранного пресета; 5 — свои.
 pub fn gains(eq: i32) -> [f32; 5] {
-    match PRESETS.get(eq as usize) {
+    match PRESETS.get(eq as usize).filter(|_| eq != 5) {
         Some(p) => *p,
         None => { let v = crate::eq::values(); std::array::from_fn(|i| v[i] as f32) }
     }
+}
+
+/// То, что видно на ползунках: полосы выбранного пресета и усиление баса.
+pub fn shown(eq: i32) -> Vec<i32> {
+    gains(eq).iter().map(|g| *g as i32).chain([crate::eq::values()[5]]).collect()
 }
 
 /// Полочный фильтр ниже 100 Гц для усиления баса.

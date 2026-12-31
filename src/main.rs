@@ -176,7 +176,6 @@ fn show() {
         w.on_sleep(sleep::set);
         w.on_set_speed(ab::set_speed);
         w.set_gain_set(views::model(gain::values().to_vec()));
-        w.set_eq_values(views::model(eq::values().to_vec()));
         w.set_shuffle_mode(shuffle::mode() as i32);
         w.on_ab(ab::step);
         w.on_smart(smart::action);

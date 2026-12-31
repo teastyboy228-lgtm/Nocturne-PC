@@ -24,6 +24,15 @@ pub fn command(eq: &mut i32, key: &str, v: i32, shown: [f32; 5]) {
         if *eq != 5 { for (to, from) in now.iter_mut().zip(shown) { *to = from as i32; } }
         now[band] = (now[band] + v).clamp(-12, 12);
         *eq = 5;
+    } else if let Some(band) = key.strip_prefix("to").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n < 6) {
+        // ползунок задаёт значение целиком; бас не меняет выбранный пресет
+        if band < 5 {
+            if *eq != 5 { for (to, from) in now.iter_mut().zip(shown) { *to = from as i32; } }
+            now[band] = v.clamp(-12, 12);
+            *eq = 5;
+        } else {
+            now[5] = v.clamp(0, 12);
+        }
     } else if key == "bass" {
         now[5] = (now[5] + v).clamp(0, 12);
     } else if key == "eq-reset" {

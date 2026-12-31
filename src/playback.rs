@@ -265,10 +265,10 @@ pub(crate) fn sound(key: slint::SharedString, v: i32) {
             k => {
                 let shown = fx::gains(s.sound.eq);
                 crate::eq::command(&mut s.sound.eq, k, v, shown);
-                if let Some(w) = &s.window { w.set_eq_values(crate::views::model(crate::eq::values().to_vec())); }
             }
         }
         fx::save(s.sound);
+        if let Some(w) = &s.window { w.set_eq_values(crate::views::model(fx::shown(s.sound.eq))); }
         // применяем сразу: перезагружаем трек с той же позиции
         let Some(paused) = s.audio.as_ref().filter(|(_, p)| !p.empty()).map(|(_, p)| p.is_paused()) else { return };
         s.resume = Some(position(s));

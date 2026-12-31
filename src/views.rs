@@ -560,6 +560,7 @@ pub(crate) fn w_refresh(s: &mut State, name: Option<String>, playing: bool) {
         w.set_lyrics_dir(lyrics::folder().map_or_else(String::new, |d| d.display().to_string()).into());
         w.set_shuffle(s.shuffle);
         w.set_eq(s.sound.eq);
+        w.set_eq_values(model(crate::fx::shown(s.sound.eq)));
         w.set_rg(s.sound.rg);
         w.set_fade(s.sound.fade);
         w.set_skip(s.sound.skip);
