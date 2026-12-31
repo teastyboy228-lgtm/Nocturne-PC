@@ -233,6 +233,11 @@ fn import(phone: phone::Phone, found: HashMap<i64, PathBuf>) {
         if !items.is_empty() { library::save(&file, &items); lists += 1; }
     }
 
+    // существующие умные плейлисты не перезаписываются
+    for (name, rules) in &phone.smart {
+        if let Some(file) = smart::file_of(name).filter(|f| system::read(f).is_none()) { system::write(&file, rules.clone()); }
+    }
+
     with(|s| {
         s.mixes.clear();
         s.stale.clear();

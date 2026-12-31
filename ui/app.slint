@@ -539,6 +539,9 @@ export component Main inherits Window {
                             }
                             MenuItem { title: "Закрепить на главной"; activated => { lib("pin-track", ""); } }
                             MenuItem { title: "Скрыть из библиотеки"; activated => { lib("hide-track", ""); } }
+                            MenuItem { title: "О треке"; activated => { lib("info", ""); } }
+                            MenuItem { title: "Очистить очередь"; activated => { lib("clear-queue", ""); } }
+                            MenuItem { title: "Очистить историю"; activated => { lib("clear-history", ""); } }
                             MenuItem { title: "Теги трека"; activated => { if expanded { expand(-1); } open-view("tags"); } }
                             MenuItem { title: "Найти синхронный текст"; activated => { expand(1); find-lyrics(); } }
                         }

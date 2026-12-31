@@ -15,6 +15,7 @@ mod daily;
 mod devices;
 mod hidden;
 mod home;
+mod info;
 mod index;
 mod library;
 mod lyrics;

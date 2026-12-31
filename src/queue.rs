@@ -199,3 +199,13 @@ fn delete(path: &Path) {
     open_view(view);
     update();
 }
+
+/// Оставляет в очереди только играющий трек.
+pub(crate) fn clear() {
+    edit(|s| {
+        let Some(current) = s.files.get(s.index).cloned() else { return };
+        s.files = vec![current];
+        s.order = vec![0];
+        s.index = 0;
+    });
+}

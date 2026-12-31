@@ -8,6 +8,7 @@ pub struct Sig { pub title: String, pub artist: String, pub ms: u64, pub size: u
 pub struct Phone {
     pub tracks: HashMap<i64, Sig>,
     pub playlists: Vec<(String, Vec<i64>)>,
+    pub smart: Vec<(String, String)>, // название и правила в формате ПК
     pub favorites: Vec<i64>,
     pub ratings: HashMap<i64, u8>,
     pub counts: HashMap<i64, u32>,
@@ -33,6 +34,7 @@ pub fn parse(root: &Value) -> Option<Phone> {
             .filter_map(|(id, v)| Some((id, v["v"].as_u64().filter(|n| (1..=5).contains(n))? as u8))).collect(),
         counts: entries(&root["counts"]).into_iter().filter_map(|(id, v)| Some((id, v.as_u64()? as u32))).collect(),
         last: HashMap::new(),
+        smart: root["prefs"]["smart_playlists"]["rules"]["v"].as_array().into_iter().flatten().filter_map(|v| rule(v.as_str()?)).collect(),
     };
     // строка журнала: трек, время, сколько слушали, засчитано, пропущено
     for row in root["events"].as_array().into_iter().flatten() {
@@ -42,6 +44,20 @@ pub fn parse(root: &Value) -> Option<Phone> {
         *e = (*e).max(ms / 1000);
     }
     Some(phone)
+}
+
+/// Правило телефона «оценка;год;дней;жанр». Условия по году на ПК нет, такие пропускаются.
+fn rule(line: &str) -> Option<(String, String)> {
+    let mut parts = line.splitn(4, ';');
+    let rating: u8 = parts.next()?.parse().ok()?;
+    let year: u32 = parts.next()?.parse().ok()?;
+    let days: u32 = parts.next()?.parse().ok()?;
+    let genre = parts.next().unwrap_or_default().replace(['\n', '\r'], " ");
+    if year > 0 { return None; }
+    let name: Vec<String> = [(rating > 0).then(|| format!("оценка {rating} и выше")), (days > 0).then(|| format!("не слушал {days} дн")),
+        (!genre.is_empty()).then(|| genre.clone())].into_iter().flatten().collect();
+    let name = if name.is_empty() { "Все треки".into() } else { name.join(", ") };
+    Some((name, format!("rating={rating}\nidle={days}\ngenre={genre}\nlimit=200\norder=1\n")))
 }
 
 fn key(title: &str, artist: &str) -> (String, String) {

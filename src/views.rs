@@ -356,6 +356,14 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
         }
         "dups" => open_view("dups".into()),
         "summary" => crate::scan::start(true),
+        // окно открывается вне with: у него свой цикл событий
+        "info" => if let Some(p) = with(|s| s.files.get(s.index).cloned()) { crate::info::show(&p); },
+        "clear-queue" => crate::queue::clear(),
+        "clear-history" => {
+            library::save("history.txt", &[]);
+            let view = with(|s| s.view.clone());
+            open_view(view);
+        }
         k if k.starts_with("look-") => {
             // окно выбора файла открывается вне with: оно крутит свой цикл событий
             let window = with(|s| s.window.as_ref().map(slint::ComponentHandle::clone_strong));
