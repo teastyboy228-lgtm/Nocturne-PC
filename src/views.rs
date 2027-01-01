@@ -225,6 +225,13 @@ pub(crate) fn show_home(s: &mut State) {
     let daily = ["d:day".to_string(), "d:week".to_string()];
     w.set_mixes(cards(daily.into_iter().chain((0..s.mixes.len()).map(|i| format!("m:{i}"))).collect()));
     w.set_again(cards(home::again()));
+    w.set_pinned(cards(home::pins()));
+    // чем чаще запускают из блока, тем он выше; при равенстве — обычный порядок
+    let usage = home::usage();
+    let mut order = [1usize, 0, 2, 3];
+    order.sort_by_key(|&i| std::cmp::Reverse(usage[i]));
+    w.set_shelves(model(order.iter().map(|&i| crate::ShelfRow { id: i as i32, on: true }).collect()));
+    crate::homemix::show(w);
     w.set_stale(cards(s.stale.iter().map(|p| format!("t:{}", p.display())).collect()));
     w.set_lists(cards(library::playlists().iter().filter_map(|n| Some(format!("p:{}", library::playlist_file(n)?))).collect()));
 }
@@ -259,6 +266,20 @@ pub(crate) fn play_key(key: String) {
 pub(crate) fn pin(key: String) {
     home::toggle_pin(&key);
     with(|s| if s.view == "home" { show_home(s) });
+}
+
+/// Играет готовый список с выбранного трека.
+fn play_list(items: Vec<PathBuf>, index: usize) {
+    if index >= items.len() { return; }
+    with(|s| {
+        s.source = Default::default();
+        s.files = items;
+        s.index = index;
+        s.resume = None;
+        reorder(s);
+        if let Some(w) = &s.window { fill_queue(s, w); }
+    });
+    start();
 }
 
 pub(crate) fn play_from(index: i32) {
@@ -390,6 +411,25 @@ pub(crate) fn lib(action: slint::SharedString, arg: slint::SharedString) {
             if action.as_str() == "pl-art" { crate::plcover::choose(&arg); } else { crate::plcover::reset(&arg); }
             with(|s| if let Some(w) = &s.window { show_sidebar(w); });
             open_view(with(|s| s.view.clone()));
+        }
+        "side" => {
+            let mini = arg == "1";
+            system::write("sidebar.txt", arg.to_string());
+            with(|s| if let Some(w) = &s.window { w.set_side_mini(mini); });
+        }
+        "mix-play" => play_list(crate::homemix::mix(), arg.parse().unwrap_or(0)),
+        "artist-play" => play_list(crate::homemix::artist(), arg.parse().unwrap_or(0)),
+        "card-next" | "card-queue" => crate::queue::add_many(&home::tracks(&arg), action.as_str() == "card-next"),
+        "card-shuffle" => {
+            let items = home::tracks(&arg);
+            if items.is_empty() { return; }
+            let at = library::now() as usize % items.len();
+            with(|s| { s.shuffle = true; system::save_mode(s.shuffle, s.repeat); if let Some(w) = &s.window { w.set_shuffle(true); } });
+            play_list(items, at);
+        }
+        "home-used" => crate::home::used(arg.parse().unwrap_or(9)),
+        "queue-move" => {
+            if let Some((id, by)) = arg.split_once(':') { crate::queue::move_by(id.parse().unwrap_or(0), by.parse().unwrap_or(0)); }
         }
         "open-card" => if let Some(key) = arg.strip_prefix("p:") { open_view(key.into()) },
         "genre" => {
@@ -727,14 +767,7 @@ fn set_tint(w: &Main, cover: &slint::Image) {
 /// Цвет фона: средний по обложке, насыщенные пиксели весят больше.
 fn tint(image: &slint::Image) -> slint::Color {
     let Some(pixels) = image.to_rgba8() else { return slint::Color::from_rgb_u8(42, 33, 64) };
-    let (mut sum, mut total) = ([0u64; 3], 0u64);
-    for p in pixels.as_slice().iter().step_by(7) {
-        let w = 1 + (p.r.max(p.g).max(p.b) - p.r.min(p.g).min(p.b)) as u64;
-        for (s, c) in sum.iter_mut().zip([p.r, p.g, p.b]) { *s += c as u64 * w; }
-        total += w;
-    }
-    // приглушаем, чтобы белый текст читался
-    let [r, g, b] = sum.map(|v| (v / total.max(1) * 3 / 4) as u8);
+    let [r, g, b] = crate::palette::dominant(pixels.as_slice().iter().step_by(5).map(|p| [p.r, p.g, p.b]));
     slint::Color::from_rgb_u8(r, g, b)
 }
 

@@ -45,7 +45,7 @@ fn day_number(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
 }
 
-fn today() -> i64 {
+pub fn today() -> i64 {
     #[cfg(windows)]
     {
         let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -58,7 +58,7 @@ fn today() -> i64 {
 /// Номер недели, новая начинается в понедельник (1970-01-01 был четвергом).
 fn week(day: i64) -> i64 { (day + 3).div_euclid(7) }
 
-fn items() -> Vec<Item> {
+pub fn items() -> Vec<Item> {
     let (stats, rated) = (library::stats(), smart::ratings());
     let favs: HashSet<PathBuf> = library::list("favorites.txt").into_iter().collect();
     let stars: &HashMap<PathBuf, u8> = &rated;

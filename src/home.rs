@@ -15,6 +15,19 @@ pub fn toggle_pin(key: &str) {
     put("pins.txt", &p);
 }
 
+/// Счётчики запусков из блоков главной (по номеру блока).
+pub fn usage() -> [u32; 4] {
+    let mut out = [0; 4];
+    for (to, from) in out.iter_mut().zip(keys("homeuse.txt")) { *to = from.parse().unwrap_or(0); }
+    out
+}
+
+pub fn used(id: usize) {
+    let mut u = usage();
+    if let Some(n) = u.get_mut(id) { *n = n.saturating_add(1); }
+    put("homeuse.txt", &u.map(|n| n.to_string()));
+}
+
 pub fn touch(key: String) {
     let mut r = keys("recent.txt");
     r.retain(|k| *k != key);
@@ -23,13 +36,14 @@ pub fn touch(key: String) {
     put("recent.txt", &r);
 }
 
-/// «Послушать снова»: сначала закреплённое, затем недавнее, всего до 15.
+/// «Послушать снова»: недавнее без закреплённого, до 15.
 pub fn again() -> Vec<String> {
-    let mut out = pins();
+    let pinned = pins();
+    let mut out: Vec<String> = Vec::new();
     let history = library::list("history.txt").into_iter().map(|p| format!("t:{}", p.display()));
     for k in keys("recent.txt").into_iter().chain(history) {
         if out.len() >= 15 { break; }
-        if !out.contains(&k) { out.push(k); }
+        if !out.contains(&k) && !pinned.contains(&k) { out.push(k); }
     }
     out
 }

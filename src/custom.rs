@@ -5,7 +5,7 @@ use std::time::Duration;
 
 /// look_custom.txt: по строке на цвет, скругление (0–2), затемнение (%), путь к картинке,
 /// цвет текста, шрифт, тема по времени (1), скрытые кнопки панели (биты).
-fn load() -> [String; 8] {
+fn load() -> [String; 9] {
     let text = system::read("look_custom.txt").unwrap_or_default();
     let mut lines = text.lines().map(String::from);
     std::array::from_fn(|_| lines.next().unwrap_or_default())
@@ -19,7 +19,7 @@ pub fn color(text: &str) -> Option<(u8, u8, u8)> {
 }
 
 pub fn apply(w: &Main) {
-    let [hex, round, dim, path, text, font, auto, hidden] = load();
+    let [hex, round, dim, path, text, font, auto, hidden, full] = load();
     let th = w.global::<Th>();
     let picked = color(&hex);
     th.set_use_custom(picked.is_some());
@@ -29,6 +29,7 @@ pub fn apply(w: &Main) {
     w.set_round_level(round);
     let ink = color(&text);
     th.set_use_text(ink.is_some());
+    th.set_full_cover(full == "1");
     if let Some((r, g, b)) = ink { th.set_custom_text(slint::Color::from_rgb_u8(r, g, b)); }
     w.set_font_name(font.into());
     let hidden: u32 = hidden.parse().unwrap_or(0);
@@ -74,6 +75,7 @@ pub fn command(w: &Main, what: &str, arg: &str) {
         "no-wall" => v[3].clear(),
         "text" => if arg.is_empty() || color(arg).is_some() { v[4] = arg.into() },
         "font" => v[5] = arg.into(),
+        "full" => v[8] = if v[8] == "1" { "0".into() } else { "1".into() },
         "time" => {
             v[6] = if v[6] == "1" { "0".into() } else { "1".into() };
             if v[6] == "0" { w.global::<Th>().set_mode(system::load_look().0); }

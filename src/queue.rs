@@ -7,7 +7,9 @@ pub const FILE: &str = "queue.txt";
 /// Откуда вызвано меню: 0 список экрана, 1 панель очереди, 2 «Далее» (порядок проигрывания).
 pub(crate) fn act(action: slint::SharedString, from: i32, id: i32, arg: slint::SharedString) {
     let id = id.max(0) as usize;
-    let Some(path) = with(|s| if from == 0 { s.view_items.get(id).cloned() } else { s.files.get(id).cloned() }) else { return };
+    // 3 — строка «Миксов треков» на главной
+    let source = match from { 0 => 0, 3 => 2, _ => 1 };
+    let Some(path) = crate::rows::path(source, id as i32) else { return };
     match action.as_str() {
         "next" => edit(|s| insert(s, &path, true)),
         "last" => edit(|s| insert(s, &path, false)),
@@ -207,5 +209,15 @@ pub(crate) fn clear() {
         s.files = vec![current];
         s.order = vec![0];
         s.index = 0;
+    });
+}
+
+/// Перетаскивание в очереди: трек `id` сдвигается на `by` строк.
+pub(crate) fn move_by(id: usize, by: i32) {
+    edit(|s| {
+        let Some(from) = s.order.iter().position(|&i| i == id) else { return };
+        let to = (from as i32 + by).clamp(0, s.order.len() as i32 - 1) as usize;
+        let item = s.order.remove(from);
+        s.order.insert(to, item);
     });
 }

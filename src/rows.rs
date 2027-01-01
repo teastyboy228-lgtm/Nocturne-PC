@@ -10,6 +10,7 @@ thread_local! {
 }
 
 pub fn path(from: i32, id: i32) -> Option<PathBuf> {
+    if from == 2 { return crate::homemix::mix().get(id as usize).cloned(); }
     with(|s| if from == 0 { s.view_items.get(id as usize).cloned() } else { s.files.get(id as usize).cloned() })
 }
 
